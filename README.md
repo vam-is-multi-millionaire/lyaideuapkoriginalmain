@@ -13,6 +13,7 @@ no bottom tabs and no other chrome of its own.
 | --- | --- |
 | Loads the site on open | `WebViewController.loadRequest` in `initState` |
 | Uses the whole screen | `SystemUiMode.edgeToEdge`, with the page padded clear of the status bar, cutouts, gesture bar and keyboard |
+| Matches the browser's safe-area behaviour | System bar insets are withheld from the page — see [Safe areas](#safe-areas) |
 | JavaScript, cookies, storage | `JavaScriptMode.unrestricted`; DOM storage and multi-window support are enabled by the plugin; third party cookies are enabled for the payment and map iframes the site embeds |
 | In-site navigation | Handled entirely inside the WebView |
 | Back button | Goes back through the WebView history, exits once there is none |
@@ -92,7 +93,64 @@ storeFile=/absolute/path/to/upload-keystore.jks
 `android/app/build.gradle.kts` picks the file up automatically and uses the
 `release` signing config for release builds.
 
-## Regenerating the launcher icon
+## Safe areas
+
+The site is authored for an ordinary mobile browser. Its viewport meta tag sets
+no `viewport-fit=cover`, so a browser keeps the viewport **inset** from the
+system bars and reports `env(safe-area-inset-top)` / `env(safe-area-inset-bottom)`
+as `0px`. Thirteen rules depend on that, for example:
+
+```css
+/* css/style.css */
+.profile-mheader { position: sticky; top: 0;
+  padding: calc(env(safe-area-inset-top, 0px) + .5rem) .8rem .5rem; }
+.bottom-nav     { position: fixed;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); }
+```
+
+This app is edge to edge, so the WebView itself was reporting the real status
+bar and navigation bar heights. Combined with the padding the app applies, the
+page cleared the system bars **twice** — which pushed `.profile-mheader` down and
+lifted `#bottomNav` up off the screen edge.
+
+The fix is one call, in `WebViewPage`:
+
+```dart
+await platform.setInsetsForWebContentToIgnore([
+  AndroidWebViewInsets.statusBars,
+  AndroidWebViewInsets.navigationBars,
+  AndroidWebViewInsets.displayCutout,
+]);
+```
+
+It installs a `setOnApplyWindowInsetsListener` that zeroes those insets before
+the WebView sees them, so `env(safe-area-inset-*)` resolves to `0px` exactly as
+in a browser and every one of those rules falls back to its intended offset.
+
+This is deliberate rather than a workaround:
+
+* **No CSS is injected and the website is untouched.** The app never reaches into
+  page markup or duplicates values that live in the site's stylesheets, so
+  lyaideu.com can keep evolving without the app drifting out of sync.
+* **It is not per-component.** `style.css` uses `env(safe-area-inset-*)` in 13
+  places — `#flashStack`, `.toast`, `.loc-banner`, `.bn-mini-cart`,
+  `.cart-summary`, the KYC sheet and the category overlay among them. Fixing the
+  mechanism fixes all of them at once.
+* **The opposite fix would have broken other pages.** `.topbar`, the header used
+  on every non-profile page, has *no* safe-area handling. Making the WebView
+  genuinely full bleed would have hidden it behind the status bar.
+* **It cannot regress responsiveness.** The viewport width is untouched, so every
+  `@media` breakpoint still resolves against the same value.
+* **The keyboard still works.** `AndroidWebViewInsets.ime` is deliberately *not*
+  withheld; the page keeps seeing the IME inset while the app's bottom padding
+  lifts the focused field above the keyboard.
+
+The call is made first in `_applyPlatformFeatures`, before any other plugin
+message. Android only delivers insets to a view once it is attached to a window,
+which happens when the platform view is created after the first frame, so
+listening first guarantees the listener is in place before the first dispatch.
+
+
 
 The icon is derived from the site's own logo (`tool/branding/source/site_favicon.png`),
 recoloured to white on the `#E76608` brand background. The script needs Pillow

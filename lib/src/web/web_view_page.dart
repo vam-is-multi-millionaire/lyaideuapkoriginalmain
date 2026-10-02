@@ -19,6 +19,41 @@ import 'widgets/unavailable_view.dart';
 class WebViewPage extends StatefulWidget {
   const WebViewPage({super.key});
 
+  /// Window insets the WebView must not report to the page.
+  ///
+  /// lyaideu.com is laid out for an ordinary mobile browser: its viewport meta
+  /// tag sets no `viewport-fit=cover`, so the browser keeps the viewport inset
+  /// from the system bars and reports `env(safe-area-inset-top)` and
+  /// `env(safe-area-inset-bottom)` as `0px`. Every safe-area aware rule on the
+  /// site relies on that, for example:
+  ///
+  /// ```css
+  /// .profile-mheader { position: sticky; top: 0;
+  ///   padding: calc(env(safe-area-inset-top, 0px) + .5rem) .8rem .5rem; }
+  /// .bottom-nav     { position: fixed;
+  ///   bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); }
+  /// ```
+  ///
+  /// This app is edge to edge, so the WebView would otherwise report the real
+  /// status bar and navigation bar heights. Together with the system bar
+  /// padding applied by this page the document would then clear them twice,
+  /// which pushed the sticky profile header down and lifted the floating bottom
+  /// navigation up away from the screen edge.
+  ///
+  /// Zeroing these insets before the WebView sees them restores the browser's
+  /// `0px` values, so all of the site's safe-area rules fall back to their
+  /// intended offsets. No CSS is injected and the website is left untouched.
+  ///
+  /// [AndroidWebViewInsets.ime] is deliberately left alone: the keyboard is
+  /// handled by this page's bottom padding, and the document still needs to see
+  /// the IME inset to keep a focused field above the keyboard.
+  static const List<AndroidWebViewInsets> insetsHiddenFromPage =
+      <AndroidWebViewInsets>[
+        AndroidWebViewInsets.statusBars,
+        AndroidWebViewInsets.navigationBars,
+        AndroidWebViewInsets.displayCutout,
+      ];
+
   @override
   State<WebViewPage> createState() => _WebViewPageState();
 }
@@ -63,6 +98,16 @@ class _WebViewPageState extends State<WebViewPage> {
   Future<void> _applyPlatformFeatures() async {
     final platform = _controller.platform;
     if (platform is! AndroidWebViewController) return;
+
+    // This runs first on purpose. It installs a listener on the native WebView
+    // that filters window insets, and Android only delivers insets to a view
+    // once it is attached to a window. The WebView is attached when the
+    // platform view is created, which happens after the first frame, so the
+    // earliest message sent from here is also the one that arrives before the
+    // first inset dispatch.
+    await platform.setInsetsForWebContentToIgnore(
+      WebViewPage.insetsHiddenFromPage,
+    );
 
     // File inputs are not wired up by the plugin by default.
     await platform.setOnShowFileSelector(
@@ -173,7 +218,10 @@ class _WebViewPageState extends State<WebViewPage> {
     final media = MediaQuery.of(context);
 
     // Keep the site clear of the status bar, display cutouts, the gesture
-    // navigation bar and the on-screen keyboard.
+    // navigation bar and the on-screen keyboard. This reproduces the geometry
+    // the page gets in a mobile browser, whose viewport is inset from the
+    // system bars; [insetsHiddenFromPage] then tells the page that those insets
+    // are already accounted for, so it does not pad for them a second time.
     final pageInsets = EdgeInsets.only(
       top: media.viewPadding.top,
       bottom: math.max(media.viewPadding.bottom, media.viewInsets.bottom),
