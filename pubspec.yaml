@@ -1,0 +1,45 @@
+name: lyaideu
+description: "LyaiDeu - anything delivery in Birendranagar, Surkhet."
+publish_to: 'none'
+
+# versionName / versionCode for the Android build. Bump the build number (+N) for
+# every upload to Google Play.
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Renders https://lyaideu.com/ in a full screen WebView.
+  webview_flutter: ^4.14.1
+  # Android specific WebView settings (file uploads, third party cookies).
+  webview_flutter_android: ^4.14.1
+  # Opens tel:, mailto: and social links in the matching external app.
+  url_launcher: ^6.3.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^6.0.0
+  # Regenerates the launcher icons from tool/branding/. Run:
+  #   dart run flutter_launcher_icons
+  flutter_launcher_icons: ^0.14.4
+
+flutter:
+  uses-material-design: true
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "tool/branding/app_icon.png"
+  adaptive_icon_background: "#E76608"
+  adaptive_icon_foreground: "tool/branding/app_icon_foreground.png"
+  adaptive_icon_monochrome: "tool/branding/app_icon_foreground.png"
+  # The foreground already leaves its own margin, so no extra shrink is applied.
+  adaptive_icon_foreground_inset: 0
+  min_sdk_android: 24
+  remove_alpha_ios: true
