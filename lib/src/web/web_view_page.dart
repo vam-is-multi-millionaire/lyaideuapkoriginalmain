@@ -44,15 +44,68 @@ class WebViewPage extends StatefulWidget {
   /// `0px` values, so all of the site's safe-area rules fall back to their
   /// intended offsets. No CSS is injected and the website is left untouched.
   ///
-  /// [AndroidWebViewInsets.ime] is deliberately left alone: the keyboard is
-  /// handled by this page's bottom padding, and the document still needs to see
-  /// the IME inset to keep a focused field above the keyboard.
+  /// The on-screen keyboard is withheld for the same reason. An edge to edge
+  /// window hands the WebView the IME inset, and the WebView then shrinks its
+  /// *own* layout viewport by the height of the keyboard — a second time, on top
+  /// of the padding applied by [pageInsets]. That on its own would only clip the
+  /// page a little; [scaffoldAvoidsBottomInset] is what turned it into the white
+  /// screen, and is the bigger half of the fix.
+  ///
+  /// With the IME inset withheld, the box this page gives the WebView is the
+  /// only thing shaping the document: fixed elements resolve against it, and
+  /// the WebView's own "scroll the focused field into view" pass measures
+  /// against the same visible view. That is the geometry a mobile browser gives
+  /// the same page.
   static const List<AndroidWebViewInsets> insetsHiddenFromPage =
       <AndroidWebViewInsets>[
         AndroidWebViewInsets.statusBars,
         AndroidWebViewInsets.navigationBars,
         AndroidWebViewInsets.displayCutout,
+        AndroidWebViewInsets.ime,
       ];
+
+  /// Whether the [Scaffold] may shrink its body for the on-screen keyboard.
+  ///
+  /// This must stay `false`, and it is the single most important setting on this
+  /// page. `Scaffold.resizeToAvoidBottomInset` defaults to `true`, which lays
+  /// the body out against `minInsets.bottom` — set to `viewInsets.bottom`, the
+  /// height of the keyboard. The body therefore arrived here already shortened
+  /// by the keyboard, and [pageInsets] then grew by the same amount again.
+  ///
+  /// What makes this so easy to miss is that `Scaffold` also rewrites the
+  /// `MediaQuery` it hands to its body, zeroing `viewInsets.bottom` there
+  /// (`removeViewInsets(removeBottom: true)`). Reading `MediaQuery` from inside
+  /// the body suggests the keyboard has already been accounted for. It has not:
+  /// `build` reads `MediaQuery` from its own `BuildContext`, which is an
+  /// *ancestor* of the `Scaffold`, where `viewInsets.bottom` is untouched.
+  ///
+  /// Counting the keyboard twice left the WebView with
+  /// `screen - statusBar - 2 * keyboardHeight` — 76 px on a 400 x 800 phone with
+  /// a 350 px keyboard, which `page geometry` in the tests pins exactly. The
+  /// page was squeezed into a sliver under the status bar, the 350 px between
+  /// that sliver and the keyboard was bare scaffold background, and
+  /// `position: fixed` rules such as `.bottom-nav` resolved against the sliver
+  /// and were thrown up into the top of the screen.
+  ///
+  /// A `Scaffold` here holds no app bar, drawer or bottom sheet, so there is
+  /// nothing of its own that needs to dodge the keyboard.
+  static const bool scaffoldAvoidsBottomInset = false;
+
+  /// The padding that keeps the page clear of the system UI and the keyboard.
+  ///
+  /// This is the app's only reaction to the keyboard, and it reacts to it once.
+  /// [scaffoldAvoidsBottomInset] is what makes that true, and `ime` being in
+  /// [insetsHiddenFromPage] is what stops the page reacting to it again.
+  ///
+  /// `bottom` is the height the keyboard takes up, which lifts and shortens the
+  /// WebView to exactly the area above it. `max` covers both ways Android
+  /// reports that: an inset driven keyboard arrives in `viewInsets`, while an
+  /// `adjustResize` window reports the resized space in `viewPadding` and
+  /// leaves `viewInsets` at zero.
+  static EdgeInsets pageInsets(MediaQueryData media) => EdgeInsets.only(
+    top: media.viewPadding.top,
+    bottom: math.max(media.viewPadding.bottom, media.viewInsets.bottom),
+  );
 
   /// Whether the page must be laid out from its own `viewport` meta tag.
   ///
@@ -263,14 +316,10 @@ class _WebViewPageState extends State<WebViewPage> {
     final media = MediaQuery.of(context);
 
     // Keep the site clear of the status bar, display cutouts, the gesture
-    // navigation bar and the on-screen keyboard. This reproduces the geometry
-    // the page gets in a mobile browser, whose viewport is inset from the
-    // system bars; [insetsHiddenFromPage] then tells the page that those insets
-    // are already accounted for, so it does not pad for them a second time.
-    final pageInsets = EdgeInsets.only(
-      top: media.viewPadding.top,
-      bottom: math.max(media.viewPadding.bottom, media.viewInsets.bottom),
-    );
+    // navigation bar and the on-screen keyboard. See [pageInsets] for why this
+    // is the only place the keyboard is handled, and [insetsHiddenFromPage] for
+    // why the page must not handle it as well.
+    final pageInsets = WebViewPage.pageInsets(media);
 
     return PopScope(
       canPop: _allowPop,
@@ -279,6 +328,7 @@ class _WebViewPageState extends State<WebViewPage> {
       },
       child: Scaffold(
         backgroundColor: AppTheme.surface,
+        resizeToAvoidBottomInset: WebViewPage.scaffoldAvoidsBottomInset,
         body: Stack(
           children: [
             Padding(

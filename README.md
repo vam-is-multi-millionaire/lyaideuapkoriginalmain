@@ -12,8 +12,9 @@ no bottom tabs and no other chrome of its own.
 | Requirement | How it is handled |
 | --- | --- |
 | Loads the site on open | `WebViewController.loadRequest` in `initState` |
-| Uses the whole screen | `SystemUiMode.edgeToEdge`, with the page padded clear of the status bar, cutouts, gesture bar and keyboard |
+| Uses the whole screen | `SystemUiMode.edgeToEdge`, with the page padded clear of the status bar, cutouts and gesture bar |
 | Matches the browser's safe-area behaviour | System bar insets are withheld from the page — see [Safe areas](#safe-areas) |
+| On-screen keyboard | Counted exactly once, by the page padding alone — see [The keyboard](#the-keyboard) |
 | JavaScript, cookies, storage | `JavaScriptMode.unrestricted`; DOM storage and multi-window support are enabled by the plugin; third party cookies are enabled for the payment and map iframes the site embeds |
 | In-site navigation | Handled entirely inside the WebView |
 | Back button | Goes back through the WebView history, exits once there is none |
@@ -120,6 +121,7 @@ await platform.setInsetsForWebContentToIgnore([
   AndroidWebViewInsets.statusBars,
   AndroidWebViewInsets.navigationBars,
   AndroidWebViewInsets.displayCutout,
+  AndroidWebViewInsets.ime,
 ]);
 ```
 
@@ -141,16 +143,82 @@ This is deliberate rather than a workaround:
   genuinely full bleed would have hidden it behind the status bar.
 * **It cannot regress responsiveness.** The viewport width is untouched, so every
   `@media` breakpoint still resolves against the same value.
-* **The keyboard still works.** `AndroidWebViewInsets.ime` is deliberately *not*
-  withheld; the page keeps seeing the IME inset while the app's bottom padding
-  lifts the focused field above the keyboard.
 
 The call is made first in `_applyPlatformFeatures`, before any other plugin
 message. Android only delivers insets to a view once it is attached to a window,
 which happens when the platform view is created after the first frame, so
 listening first guarantees the listener is in place before the first dispatch.
 
+## The keyboard
 
+The keyboard inset was being applied **three** times over, by three independent
+layers. Any one of them on its own is correct; together they left the WebView
+with `screen − statusBar − 2 × keyboardHeight`.
+
+| Layer | What it did |
+| --- | --- |
+| `Scaffold` | `resizeToAvoidBottomInset` defaults to `true`, so it laid its body out against `minInsets.bottom = viewInsets.bottom` — the body arrived already shortened by the keyboard |
+| `WebViewPage` | Grew its own bottom padding by the keyboard height, lifting and shortening the WebView again |
+| Android WebView | An edge to edge window also hands the WebView the IME inset, which shrinks the WebView's **internal layout viewport** by the same height a third time |
+
+The `Scaffold` was by far the largest contributor and the reason the bug was so
+severe. It is easy to miss because `Scaffold` *also* rewrites the `MediaQuery` it
+hands to its body, zeroing `viewInsets.bottom` there
+(`removeViewInsets(removeBottom: true)`) — so the padding looks like it is
+reading a sanitised value. It is not: `WebViewPage.build` reads `MediaQuery`
+from its **own** `BuildContext`, which is an *ancestor* of the `Scaffold`, where
+`viewInsets.bottom` is still the full keyboard height.
+
+On a 400 × 800 phone with a 350 px keyboard, the WebView ended up **76 px** tall
+in the top corner. From that single number came every symptom:
+
+* **The website shot up to the top of the screen**, because the sliver it was
+  squeezed into sat under the status bar.
+* **Half the screen went white.** The sliver ended at y = 100 and the keyboard
+  started at y = 450, so the 350 px between them was bare `scaffoldBackground`.
+* **`.bottom-nav` jumped to the top of the display.** It is `position: fixed`, so
+  it resolved against the bottom of that 76 px sliver rather than the screen.
+
+### The fix
+
+```dart
+Scaffold(
+  resizeToAvoidBottomInset: WebViewPage.scaffoldAvoidsBottomInset, // false
+  ...
+)
+```
+
+Turning it off makes the padding in `WebViewPage.pageInsets` the app's only
+reaction to the keyboard, and it reacts exactly once:
+
+* the WebView's box is the area between the status bar and the top of the
+  keyboard — 426 px in the example above, not 76;
+* the document lays out in exactly that box, so nothing is clipped and no white
+  gap is left behind;
+* `position: fixed` rules resolve against that box, so `.bottom-nav` sits 10 px
+  above the keyboard, where a browser puts it;
+* the WebView's own "scroll the focused field into view" pass still works,
+  because the view it measures against is now the visible one.
+
+`ime` staying in `insetsHiddenFromPage` closes the third layer, so the document
+does not shrink a second time inside the box it was just given.
+
+`pageInsets` takes the `max` of `viewPadding.bottom` and `viewInsets.bottom`
+because Android reports the keyboard both ways: an inset driven keyboard arrives
+in `viewInsets`, while an `adjustResize` window reports the resized space in
+`viewPadding` and leaves `viewInsets` at zero.
+
+### Keeping it fixed
+
+`test/web_view_page_test.dart` drives the real `Scaffold` and the real padding
+against a simulated keyboard and asserts the box the page gets, in all three
+states: keyboard closed, keyboard open, and keyboard open with the `Scaffold`
+back on its default. That last one asserts the 76 px sliver, so the bug cannot
+come back unnoticed. Note that the test has to read its `MediaQuery` from a
+context *above* the `Scaffold` — reading it from inside the body zeroes
+`viewInsets.bottom` and hides the bug completely.
+
+## Branding
 
 The icon is derived from the site's own logo (`tool/branding/source/site_favicon.png`),
 recoloured to white on the `#E76608` brand background. The script needs Pillow
@@ -190,4 +258,5 @@ flutter test
 ```
 
 The tests cover the navigation policy (in-app vs. external), the file picker
-MethodChannel contract, and the two Flutter-drawn widgets.
+MethodChannel contract, the page geometry under a simulated keyboard, and the two
+Flutter-drawn widgets.
