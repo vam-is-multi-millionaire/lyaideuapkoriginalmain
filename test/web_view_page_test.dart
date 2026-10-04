@@ -4,6 +4,15 @@ import 'package:lyaideu/src/web/web_view_page.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 void main() {
+  group('chrome the app leaves to the website', () {
+    test('keeps the WebView scrollbars out of the page', () {
+      // An Android WebView draws its own scrollbar down the scrolling edge and
+      // fades it in on every scroll. It is platform furniture the site never
+      // asked for, and the app is meant to add none of its own.
+      expect(WebViewPage.showScrollBars, isFalse);
+    });
+  });
+
   group('keyboard inset ownership', () {
     test('is nobody: the keyboard overlays the app instead of pushing it', () {
       // Scaffold defaults to resizeToAvoidBottomInset: true, which lays its body

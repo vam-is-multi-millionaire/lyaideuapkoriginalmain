@@ -17,6 +17,7 @@ no bottom tabs and no other chrome of its own.
 | On-screen keyboard | Overlays the app without resizing it, so the page never shifts — see [The keyboard](#the-keyboard) |
 | JavaScript, cookies, storage | `JavaScriptMode.unrestricted`; DOM storage and multi-window support are enabled by the plugin; third party cookies are enabled for the payment and map iframes the site embeds |
 | In-site navigation | Handled entirely inside the WebView |
+| Page scrollbars | The WebView's own scrollbars are switched off, so the page owns the full screen — see [Chrome](#chrome) |
 | Back button | Goes back through the WebView history, exits once there is none |
 | Loading indicator | Thin brand-coloured bar pinned above the page |
 | Offline / network errors | Full screen "No connection" view with a Retry button |
@@ -149,6 +150,29 @@ message. Android only delivers insets to a view once it is attached to a window,
 which happens when the platform view is created after the first frame, so
 listening first guarantees the listener is in place before the first dispatch.
 
+## Chrome
+
+The app's premise is that the website owns the entire screen and the app adds
+nothing to it. That rules out an Android WebView scrollbar, which is drawn down
+the edge the content scrolls on and fades in on every scroll — platform furniture
+lyaideu.com never asked for. It is turned off in `_applyPlatformFeatures`:
+
+```dart
+if (platform.supportsSetScrollBarsEnabled()) {
+  await platform.setVerticalScrollBarEnabled(WebViewPage.showScrollBars);
+  await platform.setHorizontalScrollBarEnabled(WebViewPage.showScrollBars);
+}
+```
+
+Applied to both axes so there is one rule rather than one per direction; the site
+is responsive to `width=device-width` and has no horizontal scrolling to indicate
+in the first place.
+
+This is a WebView setting, not a page change, so no CSS is injected and the site
+keeps scrolling exactly as it does in a browser. Fling, momentum, overscroll and
+the scroll-into-view pass that reveals a focused field are all untouched, and
+TalkBack still reports the page as scrollable — only the bar stops being drawn.
+
 ## The keyboard
 
 **The keyboard overlays the app. It never resizes, pans or shifts it.** Opening
@@ -250,5 +274,5 @@ flutter test
 ```
 
 The tests cover the navigation policy (in-app vs. external), the file picker
-MethodChannel contract, the page geometry under a simulated keyboard, and the two
-Flutter-drawn widgets.
+MethodChannel contract, the page geometry under a simulated keyboard, the
+WebView chrome settings, and the two Flutter-drawn widgets.

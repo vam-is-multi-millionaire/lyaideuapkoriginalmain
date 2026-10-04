@@ -57,6 +57,22 @@ class WebViewPage extends StatefulWidget {
         AndroidWebViewInsets.ime,
       ];
 
+  /// Whether the WebView draws its own scroll bars.
+  ///
+  /// An Android WebView draws a scrollbar down the edge the content scrolls on,
+  /// which fades in on every scroll and sits right beside the page's own chrome.
+  /// It is platform furniture that the website never asked for, and this app's
+  /// whole premise is that the page owns the entire screen — the same reasoning
+  /// that keeps the app from drawing a nav bar or tabs of its own.
+  ///
+  /// This is a WebView setting rather than a page change: no CSS is injected and
+  /// lyaideu.com still scrolls exactly as it does in a browser. Everything that
+  /// makes scrolling work is untouched — fling, momentum, pull-to-refresh style
+  /// overscroll, and the scroll-into-view pass that reveals a focused field.
+  /// TalkBack still reports the page as scrollable, because this only stops the
+  /// bar being drawn.
+  static const bool showScrollBars = false;
+
   /// Whether the [Scaffold] may shrink its body for the on-screen keyboard.
   ///
   /// This must stay `false`. `Scaffold.resizeToAvoidBottomInset` defaults to
@@ -206,6 +222,15 @@ class _WebViewPageState extends State<WebViewPage> {
     await platform.setUseWideViewPort(WebViewPage.viewportFollowsTheWebsite);
     await platform.enableZoom(WebViewPage.enablePageZoom);
     await platform.setTextZoom(WebViewPage.browserTextZoom);
+
+    // Keep the platform's own scrollbars out of the page's screen. Applied to
+    // both axes so there is a single rule rather than one per direction; the
+    // site is responsive to `width=device-width`, so it has no horizontal
+    // scrolling to indicate in the first place.
+    if (platform.supportsSetScrollBarsEnabled()) {
+      await platform.setVerticalScrollBarEnabled(WebViewPage.showScrollBars);
+      await platform.setHorizontalScrollBarEnabled(WebViewPage.showScrollBars);
+    }
 
     // File inputs are not wired up by the plugin by default.
     await platform.setOnShowFileSelector(
