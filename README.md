@@ -5,7 +5,7 @@ Birendranagar, Surkhet.
 
 The app is a full screen WebView wrapper. The website is already responsive, so
 it is rendered exactly as it appears on the web; the app adds no navigation bar,
-no bottom tabs and no other chrome of its own.
+no bottom tabs, no progress bar and no other chrome of its own.
 
 ## What it does
 
@@ -18,8 +18,8 @@ no bottom tabs and no other chrome of its own.
 | JavaScript, cookies, storage | `JavaScriptMode.unrestricted`; DOM storage and multi-window support are enabled by the plugin; third party cookies are enabled for the payment and map iframes the site embeds |
 | In-site navigation | Handled entirely inside the WebView |
 | Page scrollbars | The WebView's own scrollbars are switched off, so the page owns the full screen — see [Chrome](#chrome) |
+| Loading indicator | None. The app draws no progress bar; the page loads against the white surface — see [Chrome](#chrome) |
 | Back button | Goes back through the WebView history, exits once there is none |
-| Loading indicator | Thin brand-coloured bar pinned above the page |
 | Offline / network errors | Full screen "No connection" view with a Retry button |
 | External links | `tel:`, `mailto:`, social and chat links open in the matching app; everything else stays in the WebView |
 | File / image upload | Native Storage Access Framework picker behind a `MethodChannel` |
@@ -39,7 +39,6 @@ lib/
       link_policy.dart             in-app vs. external navigation rules
       file_picker.dart             MethodChannel client for uploads
       widgets/
-        loading_bar.dart           progress indicator
         unavailable_view.dart      offline screen with Retry
 android/app/src/main/
   kotlin/com/lyaideu/app/
@@ -173,6 +172,21 @@ keeps scrolling exactly as it does in a browser. Fling, momentum, overscroll and
 the scroll-into-view pass that reveals a focused field are all untouched, and
 TalkBack still reports the page as scrollable — only the bar stops being drawn.
 
+### The progress bar
+
+The app used to draw a 2.5 px brand-coloured `LinearProgressIndicator` across the
+top of the screen for every navigation. It is gone, along with `loading_bar.dart`
+and the `_progress` state and `onProgress` / `onPageFinished` handlers that only
+existed to feed it.
+
+It was the last thing the app drew over the page, and the same reasoning applies:
+the site is a phone layout that loads against a white background, and a segmented
+orange bar sliding across the status bar edge is the one piece of chrome that
+read as an app rather than as the website. Feedback now comes from the page's own
+loading state, with the "No connection" screen reserved for genuine connectivity
+failures — which is the only case where the user cannot otherwise tell what
+happened.
+
 ## The keyboard
 
 **The keyboard overlays the app. It never resizes, pans or shifts it.** Opening
@@ -275,4 +289,4 @@ flutter test
 
 The tests cover the navigation policy (in-app vs. external), the file picker
 MethodChannel contract, the page geometry under a simulated keyboard, the
-WebView chrome settings, and the two Flutter-drawn widgets.
+WebView chrome settings, and the offline view.

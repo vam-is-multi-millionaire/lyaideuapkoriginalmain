@@ -8,7 +8,6 @@ import '../app_config.dart';
 import '../app_theme.dart';
 import 'file_picker.dart';
 import 'link_policy.dart';
-import 'widgets/loading_bar.dart';
 import 'widgets/unavailable_view.dart';
 
 /// Full screen [WebView] of the LyaiDeu website.
@@ -168,9 +167,6 @@ class WebViewPage extends StatefulWidget {
 class _WebViewPageState extends State<WebViewPage> {
   late final WebViewController _controller;
 
-  /// Page load progress in the range 0-100; `0` means "nothing loading".
-  int _progress = 0;
-
   /// Whether a page failed to load and the offline view is covering the site.
   bool _isUnavailable = false;
 
@@ -186,9 +182,7 @@ class _WebViewPageState extends State<WebViewPage> {
       ..setBackgroundColor(AppTheme.surface)
       ..setNavigationDelegate(
         NavigationDelegate(
-          onProgress: _handleProgress,
           onPageStarted: _handlePageStarted,
-          onPageFinished: _handlePageFinished,
           onNavigationRequest: _handleNavigationRequest,
           onWebResourceError: _handleResourceError,
         ),
@@ -247,31 +241,15 @@ class _WebViewPageState extends State<WebViewPage> {
     ).setAcceptThirdPartyCookies(platform, true);
   }
 
-  void _handleProgress(int progress) {
-    if (!mounted) return;
-    setState(() => _progress = progress);
-  }
-
   void _handlePageStarted(String url) {
     if (!mounted) return;
-    setState(() {
-      _progress = 0;
-      _isUnavailable = false;
-    });
-  }
-
-  void _handlePageFinished(String url) {
-    if (!mounted) return;
-    setState(() => _progress = 0);
+    setState(() => _isUnavailable = false);
   }
 
   void _handleResourceError(WebResourceError error) {
     if (!mounted || error.isForMainFrame != true) return;
     if (!_isConnectivityFailure(error.errorType)) return;
-    setState(() {
-      _progress = 0;
-      _isUnavailable = true;
-    });
+    setState(() => _isUnavailable = true);
   }
 
   /// Only genuine connectivity problems are worth interrupting the page for.
@@ -338,12 +316,10 @@ class _WebViewPageState extends State<WebViewPage> {
 
   @override
   Widget build(BuildContext context) {
-    final media = MediaQuery.of(context);
-
     // Keep the site clear of the status bar, display cutouts and the gesture
     // navigation bar, and clear of nothing else. The keyboard deliberately does
     // not appear here: see [pageInsets].
-    final pageInsets = WebViewPage.pageInsets(media);
+    final pageInsets = WebViewPage.pageInsets(MediaQuery.of(context));
 
     return PopScope(
       canPop: _allowPop,
@@ -353,17 +329,13 @@ class _WebViewPageState extends State<WebViewPage> {
       child: Scaffold(
         backgroundColor: AppTheme.surface,
         resizeToAvoidBottomInset: WebViewPage.scaffoldAvoidsBottomInset,
+        // The Stack is only here so the offline view can cover the page; the page
+        // itself is the sole child that is not positioned.
         body: Stack(
           children: [
             Padding(
               padding: pageInsets,
               child: WebViewWidget(controller: _controller),
-            ),
-            Positioned(
-              top: media.viewPadding.top,
-              left: 0,
-              right: 0,
-              child: LoadingBar(progress: _progress, visible: _progress > 0),
             ),
             if (_isUnavailable)
               Positioned.fill(child: UnavailableView(onRetry: _retry)),
