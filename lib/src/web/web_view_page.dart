@@ -54,6 +54,44 @@ class WebViewPage extends StatefulWidget {
         AndroidWebViewInsets.displayCutout,
       ];
 
+  /// Whether the page must be laid out from its own `viewport` meta tag.
+  ///
+  /// `webview_flutter_android` turns this off (`WebSettings.setUseWideViewPort(false)`)
+  /// for the hybrid composition WebView, while its own legacy implementation and
+  /// Chrome on Android both leave it on. With it off the WebView ignores the
+  /// `initial-scale` of the viewport meta tag and lays the document out at the
+  /// raw device width instead, so a page can end up at a different zoom level
+  /// than it is in a browser. lyaideu.com declares
+  /// `width=device-width, initial-scale=1.0`, and honouring that exactly is what
+  /// a mobile browser does.
+  static const bool viewportFollowsTheWebsite = true;
+
+  /// Whether pinch and double tap zoom are available.
+  ///
+  /// Page zoom is off by default in an Android WebView: `webview_flutter_android`
+  /// enables the built in zoom controls but never calls
+  /// `WebSettings.setSupportZoom(true)`, which is what actually turns page zoom
+  /// on. Chrome on Android has it on and lyaideu.com does not ask for
+  /// `user-scalable=no`, so the app used to be the only place on the site where
+  /// a user could not zoom in on a small label.
+  static const bool enablePageZoom = true;
+
+  /// The text zoom, in percent, that keeps page text at its website size.
+  ///
+  /// An Android WebView sizes text from the device's "Font size" display
+  /// setting, which Chrome on Android deliberately ignores: Chrome scales text
+  /// from its own "Font size" setting instead. At the Android default the two
+  /// agree, but as soon as a user enlarges the system font the whole site
+  /// renders up to 2.3 times larger inside the app than on the website,
+  /// including the fallback sizing of form controls such as the search box.
+  ///
+  /// `WebSettings.setTextZoom` is an absolute percentage that replaces that
+  /// system derived value, so pinning it to 100% puts the page back on the size
+  /// a mobile browser gives it and keeps it there for every system font setting.
+  /// Users who want larger text in the app get it from the same place they get
+  /// it on the website.
+  static const int browserTextZoom = 100;
+
   @override
   State<WebViewPage> createState() => _WebViewPageState();
 }
@@ -108,6 +146,13 @@ class _WebViewPageState extends State<WebViewPage> {
     await platform.setInsetsForWebContentToIgnore(
       WebViewPage.insetsHiddenFromPage,
     );
+
+    // Match the viewport, zoom and text sizing of Chrome on Android. See
+    // [WebViewPage.viewportFollowsTheWebsite], [WebViewPage.enablePageZoom] and
+    // [WebViewPage.browserTextZoom] for what each of these changes.
+    await platform.setUseWideViewPort(WebViewPage.viewportFollowsTheWebsite);
+    await platform.enableZoom(WebViewPage.enablePageZoom);
+    await platform.setTextZoom(WebViewPage.browserTextZoom);
 
     // File inputs are not wired up by the plugin by default.
     await platform.setOnShowFileSelector(
