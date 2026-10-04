@@ -5,16 +5,27 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 void main() {
   group('keyboard inset ownership', () {
-    test('is the page padding alone, never the Scaffold as well', () {
+    test('is nobody: the keyboard overlays the app instead of pushing it', () {
       // Scaffold defaults to resizeToAvoidBottomInset: true, which lays its body
-      // out against minInsets.bottom = viewInsets.bottom, so the body arrives
-      // already shortened by the keyboard. The padding below still grew by the
-      // same amount, because WebViewPage reads its MediaQuery from above the
-      // Scaffold where viewInsets is intact. Together that left the WebView with
-      // screen - statusBar - 2 * keyboardHeight: a sliver against the top of the
-      // screen, white below it, and .bottom-nav flung up to the top of the
-      // display.
+      // out against minInsets.bottom = viewInsets.bottom, lifting the page as the
+      // keyboard opened. It is easy to miss because Scaffold also zeroes
+      // viewInsets.bottom in the MediaQuery it hands its body, while
+      // WebViewPage reads its MediaQuery from above the Scaffold where the inset
+      // is untouched.
       expect(WebViewPage.scaffoldAvoidsBottomInset, isFalse);
+    });
+
+    test('leaves pageInsets free of the keyboard inset', () {
+      // viewInsets.bottom is the keyboard. pageInsets must read only
+      // viewPadding, the stable system bars, or the page would be resized.
+      const media = MediaQueryData(
+        viewPadding: EdgeInsets.only(top: 24, bottom: 48),
+        viewInsets: EdgeInsets.only(bottom: 350),
+      );
+      expect(
+        WebViewPage.pageInsets(media),
+        const EdgeInsets.only(top: 24, bottom: 48),
+      );
     });
   });
 
@@ -73,33 +84,37 @@ void main() {
       return tester.getRect(find.byKey(pageKey));
     }
 
-    testWidgets('fills the screen between the system bars, keyboard closed', (
+    testWidgets('is identical whether or not the keyboard is open', (
       tester,
     ) async {
-      final box = await pumpPage(
+      // The keyboard overlays the app rather than pushing it, so opening one must
+      // not move a single pixel of the page. This is what keeps .bottom-nav
+      // pinned where the site put it instead of riding up above the keyboard.
+      final closed = await pumpPage(
         tester,
         resizeToAvoidBottomInset: false,
         keyboardOpen: false,
       );
-      expect(box, const Rect.fromLTRB(0, statusBar, 400, 800 - navBar));
+      final open = await pumpPage(tester, resizeToAvoidBottomInset: false);
+      expect(open, closed);
+      expect(open, const Rect.fromLTRB(0, statusBar, 400, 800 - navBar));
     });
 
-    testWidgets('is exactly the area above the keyboard, keyboard open', (
+    testWidgets('would have been pushed up by the default Scaffold', (
       tester,
     ) async {
-      final box = await pumpPage(tester, resizeToAvoidBottomInset: false);
-      // One status bar of clearance at the top and one keyboard of clearance at
-      // the bottom, with the keyboard counted exactly once.
-      expect(box, const Rect.fromLTRB(0, statusBar, 400, 800 - keyboard));
-    });
-
-    testWidgets('would have collapsed to a 76px sliver with the default', (
-      tester,
-    ) async {
-      // Guards the diagnosis itself: this is the bug, kept as a test.
-      // 800 - 350 (Scaffold) - 24 (status bar) - 350 (padding) = 76.
-      final box = await pumpPage(tester, resizeToAvoidBottomInset: true);
-      expect(box, const Rect.fromLTRB(0, statusBar, 400, statusBar + 76));
+      // Guards the diagnosis itself: this is the bug, kept as a test. Even with
+      // the padding no longer reading the keyboard, the default Scaffold still
+      // shortens its body by a full keyboard height, which is exactly why
+      // scaffoldAvoidsBottomInset has to be off.
+      final closed = await pumpPage(
+        tester,
+        resizeToAvoidBottomInset: true,
+        keyboardOpen: false,
+      );
+      final open = await pumpPage(tester, resizeToAvoidBottomInset: true);
+      expect(open.height, closed.height - keyboard);
+      expect(open, const Rect.fromLTRB(0, statusBar, 400, 800 - navBar - keyboard));
     });
   });
 

@@ -14,7 +14,7 @@ no bottom tabs and no other chrome of its own.
 | Loads the site on open | `WebViewController.loadRequest` in `initState` |
 | Uses the whole screen | `SystemUiMode.edgeToEdge`, with the page padded clear of the status bar, cutouts and gesture bar |
 | Matches the browser's safe-area behaviour | System bar insets are withheld from the page — see [Safe areas](#safe-areas) |
-| On-screen keyboard | Counted exactly once, by the page padding alone — see [The keyboard](#the-keyboard) |
+| On-screen keyboard | Overlays the app without resizing it, so the page never shifts — see [The keyboard](#the-keyboard) |
 | JavaScript, cookies, storage | `JavaScriptMode.unrestricted`; DOM storage and multi-window support are enabled by the plugin; third party cookies are enabled for the payment and map iframes the site embeds |
 | In-site navigation | Handled entirely inside the WebView |
 | Back button | Goes back through the WebView history, exits once there is none |
@@ -151,72 +151,61 @@ listening first guarantees the listener is in place before the first dispatch.
 
 ## The keyboard
 
-The keyboard inset was being applied **three** times over, by three independent
-layers. Any one of them on its own is correct; together they left the WebView
-with `screen − statusBar − 2 × keyboardHeight`.
+**The keyboard overlays the app. It never resizes, pans or shifts it.** Opening
+one must not move a single pixel of the page, which is what keeps
+`position: fixed` rules such as `.bottom-nav` pinned exactly where the site put
+them instead of riding up above the keyboard.
 
-| Layer | What it did |
-| --- | --- |
-| `Scaffold` | `resizeToAvoidBottomInset` defaults to `true`, so it laid its body out against `minInsets.bottom = viewInsets.bottom` — the body arrived already shortened by the keyboard |
-| `WebViewPage` | Grew its own bottom padding by the keyboard height, lifting and shortening the WebView again |
-| Android WebView | An edge to edge window also hands the WebView the IME inset, which shrinks the WebView's **internal layout viewport** by the same height a third time |
+Android offers three independent layers that can react to the keyboard, and all
+three had to be switched off:
 
-The `Scaffold` was by far the largest contributor and the reason the bug was so
-severe. It is easy to miss because `Scaffold` *also* rewrites the `MediaQuery` it
-hands to its body, zeroing `viewInsets.bottom` there
-(`removeViewInsets(removeBottom: true)`) — so the padding looks like it is
-reading a sanitised value. It is not: `WebViewPage.build` reads `MediaQuery`
-from its **own** `BuildContext`, which is an *ancestor* of the `Scaffold`, where
-`viewInsets.bottom` is still the full keyboard height.
+| Layer | Default | Set to |
+| --- | --- | --- |
+| The window itself | `windowSoftInputMode="adjustResize"` | `adjustNothing` |
+| `Scaffold` | `resizeToAvoidBottomInset: true` | `false` |
+| The WebView's layout viewport | shrinks by the IME inset | `ime` withheld via `insetsHiddenFromPage` |
+| `WebViewPage`'s own padding | grew by `viewInsets.bottom` | reads `viewPadding` only |
 
-On a 400 × 800 phone with a 350 px keyboard, the WebView ended up **76 px** tall
-in the top corner. From that single number came every symptom:
-
-* **The website shot up to the top of the screen**, because the sliver it was
-  squeezed into sat under the status bar.
-* **Half the screen went white.** The sliver ended at y = 100 and the keyboard
-  started at y = 450, so the 350 px between them was bare `scaffoldBackground`.
-* **`.bottom-nav` jumped to the top of the display.** It is `position: fixed`, so
-  it resolved against the bottom of that 76 px sliver rather than the screen.
-
-### The fix
+`pageInsets` is now just the system bars:
 
 ```dart
-Scaffold(
-  resizeToAvoidBottomInset: WebViewPage.scaffoldAvoidsBottomInset, // false
-  ...
-)
+bottom: media.viewPadding.bottom   // never viewInsets, which is the keyboard
 ```
 
-Turning it off makes the padding in `WebViewPage.pageInsets` the app's only
-reaction to the keyboard, and it reacts exactly once:
+`viewPadding` is a stable physical inset; `viewInsets` is the keyboard. Reading
+the first and ignoring the second is what makes the page's box constant.
 
-* the WebView's box is the area between the status bar and the top of the
-  keyboard — 426 px in the example above, not 76;
-* the document lays out in exactly that box, so nothing is clipped and no white
-  gap is left behind;
-* `position: fixed` rules resolve against that box, so `.bottom-nav` sits 10 px
-  above the keyboard, where a browser puts it;
-* the WebView's own "scroll the focused field into view" pass still works,
-  because the view it measures against is now the visible one.
+### Why the window mode had to change too
 
-`ime` staying in `insetsHiddenFromPage` closes the third layer, so the document
-does not shrink a second time inside the box it was just given.
+Above API 29 this is already guaranteed: `SystemUiMode.edgeToEdge` calls
+`setDecorFitsSystemWindows(false)`, and `adjustResize` no longer resizes the
+window. Below API 29 that call does not exist — Flutter falls back to the
+`SYSTEM_UI_FLAG_LAYOUT_*` flags — and `adjustResize` *would* still shrink the
+window.
 
-`pageInsets` takes the `max` of `viewPadding.bottom` and `viewInsets.bottom`
-because Android reports the keyboard both ways: an inset driven keyboard arrives
-in `viewInsets`, while an `adjustResize` window reports the resized space in
-`viewPadding` and leaves `viewInsets` at zero.
+The trap is that Android reports that shrink through
+`MediaQuery.viewPadding.bottom` rather than `viewInsets.bottom`. So on those
+devices the keyboard would keep pushing the page up no matter what
+`WebViewPage` did with the inset. `adjustNothing` is what makes the guarantee
+hold across the whole `minSdk 24` range.
+
+### What this costs
+
+Because nothing in the app reacts to the keyboard, the WebView does not know one
+is open. A field in the lower part of the page can end up behind the keyboard,
+and the WebView will only scroll it as far as its own viewport — which runs
+behind the keyboard — allows. Sites that care about this normally handle it
+themselves with `visualViewport` or `scroll-padding-bottom`; lyaideu.com is free
+to do the same without the app having to.
 
 ### Keeping it fixed
 
 `test/web_view_page_test.dart` drives the real `Scaffold` and the real padding
-against a simulated keyboard and asserts the box the page gets, in all three
-states: keyboard closed, keyboard open, and keyboard open with the `Scaffold`
-back on its default. That last one asserts the 76 px sliver, so the bug cannot
-come back unnoticed. Note that the test has to read its `MediaQuery` from a
-context *above* the `Scaffold` — reading it from inside the body zeroes
-`viewInsets.bottom` and hides the bug completely.
+against a simulated keyboard and asserts that the page's box is **byte-identical**
+with the keyboard open and closed, plus the counterfactual showing the default
+`Scaffold` still loses a full keyboard height. Note that the test has to read its
+`MediaQuery` from a context *above* the `Scaffold` — reading it from inside the
+body zeroes `viewInsets.bottom` and hides the problem completely.
 
 ## Branding
 
@@ -247,6 +236,9 @@ running the script if the logo ever changes.
   permission and a `FileProvider`; the gallery covers the site's upload cases.
 * `android/gradle.properties` disables Kotlin incremental compilation, which
   otherwise fails on Windows with *"Storage for … is already registered"*.
+* **The keyboard covers the bottom of the page.** That is deliberate — see
+  [The keyboard](#the-keyboard) — but it means a field low on a long form may
+  sit behind it until the user scrolls.
 * Only Android is a supported target. The other platform folders are the
   untouched Flutter template defaults.
 

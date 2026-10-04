@@ -19,11 +19,23 @@
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
-            android:windowSoftInputMode="adjustResize">
+            android:windowSoftInputMode="adjustNothing">
             <!-- Specifies an Android theme to apply to this Activity as soon as
                  the Android process has started. This theme is visible to the user
                  while the Flutter UI initializes. After that, this theme continues
                  to determine the Window background behind the Flutter UI. -->
+
+            <!-- windowSoftInputMode is adjustNothing on purpose: the on-screen
+                 keyboard floats over the app instead of resizing it, so the page
+                 keeps its geometry and its position: fixed elements such as
+                 #bottomNav stay exactly where they are. adjustResize is also
+                 unnecessary above API 29, where the edge to edge window set by
+                 SystemUiMode.edgeToEdge already stops the resize, but below that
+                 Flutter has to fall back to the SYSTEM_UI_FLAG_LAYOUT_* flags and
+                 adjustResize would still shrink the window. Android reports that
+                 shrink through MediaQuery.viewPadding.bottom rather than
+                 viewInsets.bottom, so it would keep pushing the page up on those
+                 devices no matter what WebViewPage did with the keyboard inset. -->
             <meta-data
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
