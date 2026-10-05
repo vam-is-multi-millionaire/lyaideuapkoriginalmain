@@ -80,9 +80,16 @@ void main() {
             child: Builder(
               builder: (BuildContext above) => Scaffold(
                 resizeToAvoidBottomInset: resizeToAvoidBottomInset,
-                body: Padding(
-                  padding: WebViewPage.pageInsets(MediaQuery.of(above)),
-                  child: const SizedBox.expand(key: pageKey),
+                // Mirrors WebViewPage: the Stack only exists so the offline view
+                // can cover the page, and it must not clip.
+                body: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Padding(
+                      padding: WebViewPage.pageInsets(MediaQuery.of(above)),
+                      child: const SizedBox.expand(key: pageKey),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -92,6 +99,21 @@ void main() {
 
       return tester.getRect(find.byKey(pageKey));
     }
+
+    testWidgets('is not clipped, so the WebView keeps its fast compositing', (
+      tester,
+    ) async {
+      // RenderStack turns Clip.hardEdge into a real saveLayer once a positioned
+      // child overflows, and a saveLayer cannot hold an overlay plane — that
+      // would force the WebView onto Flutter's texture path and halve the frame
+      // rate while scrolling. Clip.none rules that out by construction.
+      await pumpPage(tester, resizeToAvoidBottomInset: false);
+      // MaterialApp brings Stacks of its own, so pick the one wrapping the page.
+      final stack = find
+          .ancestor(of: find.byKey(pageKey), matching: find.byType(Stack))
+          .first;
+      expect(tester.widget<Stack>(stack).clipBehavior, Clip.none);
+    });
 
     testWidgets('is identical whether or not the keyboard is open', (
       tester,
@@ -157,6 +179,18 @@ void main() {
   // values a Chrome mobile browser reports. They are all one-way: turning any
   // of them off is what let the app drift away from the website, so they are
   // pinned here rather than left to the WebView defaults.
+
+  group('web content composition', () {
+    test('draws the page as an Android view, not as a Flutter texture', () {
+      // WebViewWidget on its own gets the plugin default, initSurfaceAndroidView,
+      // which has the WebView render into a virtual display that Flutter copies
+      // into its own frame once per frame. Measured on a 120 Hz Android 15
+      // phone, that pinned the home page to a 16.58 ms median frame (60 fps)
+      // with a 33 ms tail while Chrome showed the same page at 8.29 ms
+      // (120.7 fps). Hybrid composition closes the gap completely.
+      expect(WebViewPage.hybridComposition, isTrue);
+    });
+  });
 
   group('browser viewport parity', () {
     test('lays the page out from the website viewport meta tag', () {

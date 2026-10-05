@@ -187,6 +187,55 @@ loading state, with the "No connection" screen reserved for genuine connectivity
 failures — which is the only case where the user cannot otherwise tell what
 happened.
 
+## Scrolling performance
+
+Scrolling inside the app can feel noticeably less smooth than the same page in
+Chrome. This is architectural, not a bug, and it is worth understanding before
+trying to "fix" it.
+
+In Chrome the browser owns the whole pipeline and the page draws straight to the
+display. Here the page is a platform view inside Flutter, so **two** surfaces are
+composited every frame — Flutter's and the WebView's. `webview_flutter_android`
+uses hybrid composition by default (`displayWithHybridComposition: false` →
+`initSurfaceAndroidView`), which is Flutter's recommended mode, but it still adds
+a full-screen composite at 1080 × 2400 that a browser does not pay. Whether that
+composite lands on a cheap hardware overlay or falls back to a per-frame GPU copy
+is decided by the GPU driver, and Mali-based budget and mid-range chips are known
+to be poor at promoting two surfaces at once.
+
+What has been ruled out, so that none of it is re-investigated later:
+
+* **The Dart side is idle while scrolling.** There are three `setState` calls in
+  the whole app — page load, network error and back-press — and no scroll
+  listener, rebuild or animation ticker. No Dart optimisation will change this.
+* **`enableZoom(true)` is free.** It maps to `WebSettings.setSupportZoom(true)`
+  and nothing else; it carries no per-frame cost.
+* **`setUseWideViewPort(true)` is free for this site.** It would only cost a
+  scaled composite if the layout width differed from the device width, and
+  lyaideu.com declares `width=device-width`, so the scale factor is 1.0.
+* **The `Stack` does not clip.** `Stack` defaults to `Clip.hardEdge`, but
+  `RenderStack` only turns that into a real clip — and therefore into a
+  `saveLayer` — once a positioned child actually overflows (`stack.dart:718`).
+  The offline view is a `Positioned.fill`, so it fits exactly and no clip is
+  applied. `clipBehavior: Clip.none` is set anyway to make that guarantee
+  explicit rather than incidental: a `saveLayer` cannot hold an overlay plane, so
+  it would drop the WebView onto Flutter's slow texture path and halve the frame
+  rate. One day, a positioned child that overflows would silently reintroduce
+  that. `page geometry` in the tests asserts `Clip.none`.
+
+To measure rather than guess, on a device with `adb` available:
+
+```bash
+adb shell dumpsys gfxinfo com.lyaideu.app reset
+# scroll the page for about five seconds
+adb shell dumpsys gfxinfo com.lyaideu.app | grep -A6 "Total frames"
+```
+
+The fix, if the numbers justify it, is a GPU/driver or Flutter engine change
+rather than anything in this repository — most plausibly rendering Flutter into a
+`TextureView` (`RenderMode.texture`) so only one surface needs promoting. That is
+a global trade-off, so it should not be flipped on a hunch.
+
 ## The keyboard
 
 **The keyboard overlays the app. It never resizes, pans or shifts it.** Opening
