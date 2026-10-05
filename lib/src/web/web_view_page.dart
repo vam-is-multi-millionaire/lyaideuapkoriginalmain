@@ -185,7 +185,7 @@ class WebViewPage extends StatefulWidget {
   /// ```
   ///                             median    mean     p90
   ///   Chrome on the same site    8.29 ms  8.77 ms  8.31 ms   (120.7 fps)
-  ///   this app, hybrid          8.29 ms  8.42 ms  8.31 ms   (120.7 fps)
+  ///   this app, hybrid          8.29 ms  8.50 ms  8.30 ms   (120.6 fps)
   ///   this app, texture layer  16.58 ms 19.47 ms 33.15 ms   ( 60.3 fps)
   /// ```
   ///

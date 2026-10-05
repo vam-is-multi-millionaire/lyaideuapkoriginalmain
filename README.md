@@ -18,6 +18,7 @@ no bottom tabs, no progress bar and no other chrome of its own.
 | JavaScript, cookies, storage | `JavaScriptMode.unrestricted`; DOM storage and multi-window support are enabled by the plugin; third party cookies are enabled for the payment and map iframes the site embeds |
 | In-site navigation | Handled entirely inside the WebView |
 | Page scrollbars | The WebView's own scrollbars are switched off, so the page owns the full screen — see [Chrome](#chrome) |
+| Scrolling | Hybrid composition, so the page draws to the window at the display's own refresh rate — see [Scrolling performance](#scrolling-performance) |
 | Loading indicator | None. The app draws no progress bar; the page loads against the white surface — see [Chrome](#chrome) |
 | Back button | Goes back through the WebView history, exits once there is none |
 | Offline / network errors | Full screen "No connection" view with a Retry button |
@@ -189,30 +190,78 @@ happened.
 
 ## Scrolling performance
 
-Scrolling inside the app can feel noticeably less smooth than the same page in
-Chrome. This is architectural, not a bug, and it is worth understanding before
-trying to "fix" it.
+Scrolling used to feel noticeably heavier than the same page in Chrome — about half
+speed. It was neither the website nor Dart, and it was not a GPU driver problem.
 
-In Chrome the browser owns the whole pipeline and the page draws straight to the
-display. Here the page is a platform view inside Flutter, so **two** surfaces are
-composited every frame — Flutter's and the WebView's. `webview_flutter_android`
-uses hybrid composition by default (`displayWithHybridComposition: false` →
-`initSurfaceAndroidView`), which is Flutter's recommended mode, but it still adds
-a full-screen composite at 1080 × 2400 that a browser does not pay. Whether that
-composite lands on a cheap hardware overlay or falls back to a per-frame GPU copy
-is decided by the GPU driver, and Mali-based budget and mid-range chips are known
-to be poor at promoting two surfaces at once.
+`WebViewWidget` asks `webview_flutter_android` for a platform view and gets the
+plugin's default composition, **Texture Layer Hybrid Composition**
+(`displayWithHybridComposition: false` → `PlatformViewsService.initSurfaceAndroidView`).
+In that mode the page does not draw to the window at all: the WebView rasterises into
+an offscreen surface — a virtual display — and Flutter samples that texture and
+redraws it inside its own frame, once per frame. Every scroll step therefore cost a
+full-screen raster, a read-back and a second composite, and the presented frames
+landed on a 16.6 ms grid. On a 120 Hz panel that is 60 Hz pacing, which is exactly
+the "heavy, and about half speed" feeling.
 
-What has been ruled out, so that none of it is re-investigated later:
+`WebViewPage` now asks for hybrid composition instead, which puts the WebView itself
+into the Android view hierarchy — the way Chrome draws this same page:
+
+```dart
+WebViewWidget.fromPlatformCreationParams(
+  params: AndroidWebViewWidgetCreationParams(
+    controller: platform,
+    displayWithHybridComposition: WebViewPage.hybridComposition,
+  ),
+);
+```
+
+Measured on the device this app is developed on (RMX3686, Android 15, 1080 × 2412,
+120 Hz) by flinging the home page and reading the presented frame timestamps back
+out of SurfaceFlinger, in a release build:
+
+```
+                             median    mean     p90
+Chrome on the same site    8.29 ms  8.77 ms  8.31 ms   (120.7 fps)
+this app, hybrid          8.29 ms  8.50 ms  8.30 ms   (120.6 fps)
+this app, texture layer  16.58 ms 19.47 ms 33.15 ms   ( 60.3 fps)
+```
+
+The texture layer version missed a 120 Hz slot on 83% of frames and carried a 33 ms
+tail. Hybrid composition matches Chrome frame for frame, and while the page scrolls
+the app now draws no more per frame than a browser tab does.
+
+### The trade-off, and why it was measured rather than assumed
+
+Hybrid composition is documented as unable to draw Flutter content *over* a platform
+view. That would have hidden the only two pieces of UI this app owns: the
+"No connection" screen and the SnackBar for a link no app can open. On this stack it
+does not happen — checked on the device with throwaway builds rather than taken on
+faith:
+
+* a 50% opaque Flutter panel over the running site still blends with the product grid
+  underneath it, so Flutter really is compositing on top;
+* `UnavailableView` covers a dark page completely;
+* hiding it again restores the same page and scroll position, with no reload and no
+  crash.
+
+This is the one thing to re-verify after upgrading Flutter or
+`webview_flutter_android`, because it is the only remaining argument for the texture
+layer.
+
+### Ruled out, so it is not re-investigated
 
 * **The Dart side is idle while scrolling.** There are three `setState` calls in
   the whole app — page load, network error and back-press — and no scroll
   listener, rebuild or animation ticker. No Dart optimisation will change this.
+* **Hardware acceleration was already on**, and always has been:
+  `android:hardwareAccelerated="true"` on the activity. Nothing here renders in
+  software.
 * **`enableZoom(true)` is free.** It maps to `WebSettings.setSupportZoom(true)`
   and nothing else; it carries no per-frame cost.
 * **`setUseWideViewPort(true)` is free for this site.** It would only cost a
   scaled composite if the layout width differed from the device width, and
-  lyaideu.com declares `width=device-width`, so the scale factor is 1.0.
+  lyaideu.com declares `width=device-width`, so the scale factor is 1.0. The page
+  is rendered as a proper mobile viewport and nothing is injected into it.
 * **The `Stack` does not clip.** `Stack` defaults to `Clip.hardEdge`, but
   `RenderStack` only turns that into a real clip — and therefore into a
   `saveLayer` — once a positioned child actually overflows (`stack.dart:718`).
@@ -223,18 +272,32 @@ What has been ruled out, so that none of it is re-investigated later:
   rate. One day, a positioned child that overflows would silently reintroduce
   that. `page geometry` in the tests asserts `Clip.none`.
 
-To measure rather than guess, on a device with `adb` available:
+JavaScript, DOM storage and the HTTP cache are not involved either: the site runs
+unmodified on the plugin's defaults, and the cache is left at `LOAD_DEFAULT` rather
+than tuned, because a stale product, price or cart would be worse than a slower
+first paint.
+
+### Measuring it
+
+`dumpsys gfxinfo` cannot see this: it reports HWUI frames in the app's own view
+hierarchy, and neither Flutter's SurfaceView nor the WebView's compositing goes
+through it. Read the frame timestamps off the layer that actually reaches the screen
+instead — note that the layer carrying the page moves between compositions, so find
+it rather than hard-coding a name:
 
 ```bash
-adb shell dumpsys gfxinfo com.lyaideu.app reset
-# scroll the page for about five seconds
-adb shell dumpsys gfxinfo com.lyaideu.app | grep -A6 "Total frames"
+adb shell am start -n com.lyaideu.app/.MainActivity
+adb shell dumpsys SurfaceFlinger --list | grep lyaideu   # find the content layer
+adb shell dumpsys SurfaceFlinger --latency-clear '<layer>'
+# fling the page for about five seconds
+adb shell dumpsys SurfaceFlinger --latency '<layer>'
 ```
 
-The fix, if the numbers justify it, is a GPU/driver or Flutter engine change
-rather than anything in this repository — most plausibly rendering Flutter into a
-`TextureView` (`RenderMode.texture`) so only one surface needs promoting. That is
-a global trade-off, so it should not be flipped on a hunch.
+The first three lines are the refresh period, the vsync period and the vsync id;
+every row after them is one presented frame. Gaps near 8.3 ms on a 120 Hz panel are
+frames on time, 16.6 ms is one dropped, and the p90 is what the eye notices. Use
+Chrome on the same device as the control: it is the same page in the same renderer,
+and it sets the ceiling.
 
 ## The keyboard
 
@@ -337,5 +400,5 @@ flutter test
 ```
 
 The tests cover the navigation policy (in-app vs. external), the file picker
-MethodChannel contract, the page geometry under a simulated keyboard, the
-WebView chrome settings, and the offline view.
+MethodChannel contract, the page geometry under a simulated keyboard, the WebView
+composition and chrome settings, and the offline view.
