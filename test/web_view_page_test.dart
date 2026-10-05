@@ -199,16 +199,26 @@ void main() {
       expect(WebViewPage.viewportFollowsTheWebsite, isTrue);
     });
 
-    test('leaves page zoom on so pinch and double tap zoom work', () {
-      // webview_flutter_android sets the built in zoom controls but never
-      // setSupportZoom(true), which is what actually enables page zoom.
-      expect(WebViewPage.enablePageZoom, isTrue);
-    });
-
     test('keeps text at 100 percent for every Android font size', () {
       // An Android WebView otherwise multiplies every rem by the device's
       // system font scale, which Chrome on Android ignores.
       expect(WebViewPage.browserTextZoom, 100);
+    });
+  });
+
+  // These are the two places the app is deliberately *less* like a browser, so
+  // they are pinned here rather than left to a default that could drift back.
+  group('app-like behaviour', () {
+    test('does not let a pinch magnify the whole layout', () {
+      // A two finger pinch that silently zooms the page is browser chrome in an
+      // app whose premise is that the page owns the screen. Reversed on
+      // purpose; the trade is that a low vision user loses pinch zoom.
+      //
+      // Note this constant alone is not enough: setSupportZoom(false) still
+      // allowed a pinch to visualViewport.scale of 5 on the device. The
+      // touch-action lock in _lockZoom is what stops it, and that cannot be
+      // asserted from a widget test — it needs a real two finger pinch.
+      expect(WebViewPage.enablePageZoom, isFalse);
     });
   });
 }

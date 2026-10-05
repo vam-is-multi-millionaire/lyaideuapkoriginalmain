@@ -134,15 +134,26 @@ class WebViewPage extends StatefulWidget {
   /// a mobile browser does.
   static const bool viewportFollowsTheWebsite = true;
 
-  /// Whether pinch and double tap zoom are available.
+  /// Whether the page may be pinch or double tap zoomed.
   ///
-  /// Page zoom is off by default in an Android WebView: `webview_flutter_android`
-  /// enables the built in zoom controls but never calls
-  /// `WebSettings.setSupportZoom(true)`, which is what actually turns page zoom
-  /// on. Chrome on Android has it on and lyaideu.com does not ask for
-  /// `user-scalable=no`, so the app used to be the only place on the site where
-  /// a user could not zoom in on a small label.
-  static const bool enablePageZoom = true;
+  /// Off, deliberately, so the app feels like an app: a two finger pinch that
+  /// silently magnifies the whole layout is browser behaviour that has no
+  /// place in a wrapper whose entire premise is that the page owns the screen.
+  ///
+  /// This constant is necessary but **not sufficient**, which is the part worth
+  /// knowing. It maps to `WebSettings.setSupportZoom(false)`, which is
+  /// documented as disabling "on-screen zoom controls and gestures" and does
+  /// switch off page zoom — but on the device a two finger pinch still reached
+  /// `visualViewport.scale` of **5**, because Chromium gates pinch on the
+  /// visual viewport separately and `webview_flutter_android` exposes nothing
+  /// that reaches it. See [_lockZoom] for what actually stops it.
+  ///
+  /// What it costs, stated plainly: pinch zoom is how a low vision user reads
+  /// small text, so this trades that away. Combined with [browserTextZoom] it
+  /// pins the page to exactly the size the website publishes, which is the same
+  /// fixed size in every app and every browser. It is one `false` here if that
+  /// trade ever needs to be reversed.
+  static const bool enablePageZoom = false;
 
   /// The text zoom, in percent, that keeps page text at its website size.
   ///
@@ -220,6 +231,110 @@ class _WebViewPageState extends State<WebViewPage> {
   /// framework close the app on the next back press.
   bool _allowPop = false;
 
+  /// Takes the text selection handles and the long press "Copy / Share" menu
+  /// away from the page body.
+  ///
+  /// There is no `WebSettings` flag for this and `webview_flutter_android`
+  /// exposes none either, so unlike zoom and the scrollbars it cannot be a
+  /// setting on the WebView. It is a script instead, and it is deliberately as
+  /// small as the job allows:
+  ///
+  /// * `user-select: none` on the document element. `user-select` is set
+  ///   through `style.setProperty`, i.e. the CSSOM, which a
+  ///   `Content-Security-Policy: style-src` cannot block the way it blocks a
+  ///   `<style>` element. No stylesheet is added to the page and no markup is
+  ///   touched.
+  /// * `contextmenu` is only prevented outside a form field, and only its
+  ///   default is cancelled — propagation still reaches the site's own
+  ///   handlers, so a long press gesture the site itself uses keeps working.
+  /// * A field that gains focus gets `user-select: text` back. Search, login,
+  ///   cart and checkout all depend on typing, moving the caret and copying an
+  ///   address, and selection has to work there or the app is simply broken.
+  ///   Focus always precedes any such gesture, so keying off `focusin` covers
+  ///   every case without polling the DOM for fields it has not seen yet.
+  ///
+  /// The guard flag makes re-running it a no-op, so the call is safe on every
+  /// page load and on any route the site pushes into itself.
+  static const String _lockTextSelection = r'''
+(function () {
+  if (window.__lyaideuSelectionLocked) return;
+  window.__lyaideuSelectionLocked = true;
+
+  var select = function (node, value) {
+    node.style.setProperty('user-select', value);
+    node.style.setProperty('-webkit-user-select', value);
+  };
+
+  select(document.documentElement, 'none');
+
+  var isEditable = function (node) {
+    for (var el = node; el && el.nodeType === 1; el = el.parentElement) {
+      var name = el.tagName;
+      if (name === 'INPUT' || name === 'TEXTAREA' || el.isContentEditable) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  document.addEventListener('focusin', function (e) {
+    if (isEditable(e.target)) select(e.target, 'text');
+  }, true);
+
+  document.addEventListener('focusout', function (e) {
+    if (isEditable(e.target)) select(e.target, 'none');
+  }, true);
+
+  document.addEventListener('contextmenu', function (e) {
+    if (!isEditable(e.target)) e.preventDefault();
+  }, true);
+})();
+''';
+
+  /// Stops pinch and double tap zoom, which survive [enablePageZoom] being off.
+  ///
+  /// `WebSettings.setSupportZoom(false)` is documented as disabling "on-screen
+  /// zoom controls and gestures", and it does switch off page zoom — but it does
+  /// *not* switch off pinch. Measured on the device, with a two finger pinch
+  /// dispatched through the DevTools protocol, a build with only
+  /// `setSupportZoom(false)` still reached `visualViewport.scale` of **5**, with
+  /// `innerWidth` unchanged at 360. The layout viewport never moved; the gesture
+  /// was scaling the visual viewport, which Chromium gates separately from page
+  /// zoom, and no setting `webview_flutter_android` exposes reaches it.
+  ///
+  /// `touch-action` is the switch that does work, because it is consulted by the
+  /// compositor's gesture arbitration, below the renderer and below every
+  /// WebView setting:
+  ///
+  /// * `pan-x pan-y` keeps panning — so scrolling, fling and pull to refresh are
+  ///   untouched — while dropping `pinch-zoom`, which is what a pinch needs in
+  ///   order to be treated as a zoom. It also drops double tap zoom.
+  /// * It is set on the document element because the spec's algorithm intersects
+  ///   the `touch-action` of every ancestor of the touched element up to the
+  ///   scrolling box, so constraining `<html>` constrains the whole document
+  ///   without touching the site's own rules.
+  /// * `touch-action: none` would have been the wrong value: it also forbids
+  ///   panning, which would have stopped the page scrolling at all.
+  /// * `touch-action: manipulation` would also have been wrong: it *includes*
+  ///   `pinch-zoom` and only removes double tap zoom.
+  ///
+  /// The `gesturestart` listener is belt and braces: Chromium does not fire it
+  /// for touch, but it does for the trackpad and stylus style pinch, and
+  /// cancelling it costs nothing.
+  static const String _lockZoom = r'''
+(function () {
+  if (window.__lyaideuZoomLocked) return;
+  window.__lyaideuZoomLocked = true;
+
+  document.documentElement.style.setProperty('touch-action', 'pan-x pan-y');
+
+  var swallow = function (e) { e.preventDefault(); };
+  document.addEventListener('gesturestart', swallow);
+  document.addEventListener('gesturechange', swallow);
+  document.addEventListener('gestureend', swallow);
+})();
+''';
+
   @override
   void initState() {
     super.initState();
@@ -229,6 +344,7 @@ class _WebViewPageState extends State<WebViewPage> {
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: _handlePageStarted,
+          onPageFinished: _handlePageFinished,
           onNavigationRequest: _handleNavigationRequest,
           onWebResourceError: _handleResourceError,
         ),
@@ -312,6 +428,25 @@ class _WebViewPageState extends State<WebViewPage> {
   void _handlePageStarted(String url) {
     if (!mounted) return;
     setState(() => _isUnavailable = false);
+  }
+
+  /// Takes the browser's text selection and zoom gestures off the page once it
+  /// has loaded.
+  ///
+  /// `onPageFinished` is the earliest point at which there is a document to
+  /// touch, and both scripts are idempotent, so re-running them for every
+  /// navigation — including the ones the site makes to itself — costs nothing.
+  Future<void> _handlePageFinished(String url) async {
+    try {
+      await Future.wait(<Future<void>>[
+        _controller.runJavaScript(_lockTextSelection),
+        _controller.runJavaScript(_lockZoom),
+      ]);
+    } on Object {
+      // The document can be gone again by the time this arrives, for example
+      // when a navigation is superseded immediately. Both are cosmetic
+      // refinements, so there is nothing worth reporting and nothing to undo.
+    }
   }
 
   void _handleResourceError(WebResourceError error) {

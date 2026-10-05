@@ -19,6 +19,8 @@ no bottom tabs, no progress bar and no other chrome of its own.
 | In-site navigation | Handled entirely inside the WebView |
 | Page scrollbars | The WebView's own scrollbars are switched off, so the page owns the full screen — see [Chrome](#chrome) |
 | Scrolling | Hybrid composition, so the page draws to the window at the display's own refresh rate — see [Scrolling performance](#scrolling-performance) |
+| Page zoom | Off, so a pinch cannot magnify the layout — see [App-like behaviour](#app-like-behaviour) |
+| Text selection | Off on the page body, kept working in form fields — see [App-like behaviour](#app-like-behaviour) |
 | Loading indicator | None. The app draws no progress bar; the page loads against the white surface — see [Chrome](#chrome) |
 | Back button | Goes back through the WebView history, exits once there is none |
 | Offline / network errors | Full screen "No connection" view with a Retry button |
@@ -48,8 +50,11 @@ tool/branding/                     launcher icon sources + generator script
 test/                              unit and widget tests
 ```
 
-The website itself is untouched: the app loads it over HTTPS and adds nothing
-to the page.
+The website itself is untouched: the app loads it over HTTPS, changes no
+website code, adds no markup and no stylesheet, and duplicates no value that lives
+in the site's own CSS. The single script it does run into the page is the one in
+[App-like behaviour](#app-like-behaviour), and it only switches off a browser
+affordance.
 
 ## Requirements
 
@@ -134,7 +139,9 @@ This is deliberate rather than a workaround:
 
 * **No CSS is injected and the website is untouched.** The app never reaches into
   page markup or duplicates values that live in the site's stylesheets, so
-  lyaideu.com can keep evolving without the app drifting out of sync.
+  lyaideu.com can keep evolving without the app drifting out of sync. (The one
+  script this app does run is unrelated to layout — see
+  [App-like behaviour](#app-like-behaviour).)
 * **It is not per-component.** `style.css` uses `env(safe-area-inset-*)` in 13
   places — `#flashStack`, `.toast`, `.loc-banner`, `.bn-mini-cart`,
   `.cart-summary`, the KYC sheet and the category overlay among them. Fixing the
@@ -187,6 +194,96 @@ read as an app rather than as the website. Feedback now comes from the page's ow
 loading state, with the "No connection" screen reserved for genuine connectivity
 failures — which is the only case where the user cannot otherwise tell what
 happened.
+
+## App-like behaviour
+
+Almost everything in this app is about staying out of the website's way. These two
+settings are the other kind of decision: the places where the app deliberately stops
+behaving like a browser, because the user opened an app.
+
+### Page zoom is off
+
+`WebViewPage.enablePageZoom` is `false`, so pinch and double tap zoom are disabled.
+A two finger pinch that silently magnifies the entire layout — including the bottom
+navigation and the sticky header — is browser behaviour that has no place here, and
+lyaideu.com is a responsive layout that has nothing to pan to.
+
+**That constant alone does not work, which is worth writing down.** It maps to
+`WebSettings.setSupportZoom(false)`, which is documented as disabling "on-screen
+zoom controls and gestures" and does switch off *page* zoom. It does not switch off
+*pinch*. Measured on the device with a real two finger pinch, a build with only that
+setting reached `visualViewport.scale` of **5**, with `innerWidth` still 360 — the
+layout viewport never moved, so the gesture was scaling the visual viewport, which
+Chromium gates separately, and no setting `webview_flutter_android` exposes reaches
+it.
+
+What does work is `touch-action`, consulted by the compositor's gesture arbitration
+below the renderer and below every WebView setting:
+
+| | |
+| --- | --- |
+| `touch-action: pan-x pan-y` | Keeps panning — scrolling, fling and pull to refresh are untouched — while dropping `pinch-zoom`, which is what a pinch needs to be treated as a zoom. Also drops double tap zoom |
+| set on `documentElement` | The spec intersects `touch-action` up the ancestor chain from the touched element, so constraining `<html>` constrains the whole document without touching the site's own rules |
+| `touch-action: none` | Would have been **wrong**: it also forbids panning, which would have stopped the page scrolling at all |
+| `touch-action: manipulation` | Would also have been **wrong**: it *includes* `pinch-zoom` and only removes double tap zoom |
+| `gesturestart` cancelled | Belt and braces. Chromium does not fire it for touch, but does for trackpad and stylus pinches |
+
+Verified on the device, because `adb shell input` cannot synthesise two fingers and
+the whole point was a gesture no other tool can produce: a two finger pinch was
+dispatched through the DevTools protocol and `visualViewport.scale` was read back.
+
+| build | scale after pinch |
+| --- | --- |
+| `setSupportZoom(false)` only | **5** |
+| plus `touch-action: pan-x pan-y` | **1** |
+
+Single finger scrolling was re-checked afterwards and is unaffected: two swipes in
+the content area moved `documentElement.scrollTop` from 0 to 1483 with the scale
+still 1.
+
+The trade, stated plainly: pinch zoom is how a low vision user reads small text, so
+this gives that up. Paired with `browserTextZoom` it pins the page to exactly the
+size the website publishes, on every device. Both locks are one `false` and one
+constant away if that call ever needs revisiting.
+
+### Text selection is off outside form fields
+
+A long press anywhere on the page used to raise blue selection handles and a
+Copy / Share / Select all menu. On a product photo or a heading that is pure noise,
+and it is the single most browser-looking thing about running the site in an app.
+
+Zoom and the scrollbars were both solvable with a WebView setting. This one is not:
+there is no `WebSettings` flag for text selection and `webview_flutter_android`
+exposes none either. It takes a small script, run from `onPageFinished`, and it is
+deliberately as narrow as the job allows:
+
+| | |
+| --- | --- |
+| `user-select: none` on the document element | Nothing on the page body can be selected, so no handles ever appear |
+| `contextmenu` prevented outside a field | Kills the long press menu; only the *default* is cancelled, so a long press gesture the site itself uses still reaches its own handlers |
+| `user-select: text` restored on `focusin` | Search, login, cart and checkout keep typing, caret placement and copy/paste |
+
+The one thing worth knowing about it is *how* the style is applied:
+`element.style.setProperty(...)` goes through the CSSOM, which a
+`Content-Security-Policy: style-src` cannot block — unlike a `<style>` element or a
+`style=` attribute. So the app adds **no stylesheet and no markup** to the page and
+cannot be defeated by a CSP the site tightens later. It duplicates no values from
+the site's CSS and changes no layout; it only suppresses a browser affordance.
+
+Verified on the device, because "the form fields still work" is the part that would
+be easy to break:
+
+* long press on a product photo or on a heading — no handles, no menu;
+* tap the search box and type — text appears, caret moves, and a long press inside
+  the field still offers Cut / Copy / Select all.
+
+It runs on every page load and is idempotent, so it also covers the routes the site
+pushes into itself. If the site ever rewrites its own `<html>` element the lock
+would need re-applying; nothing on the site does. Confirmed on the page: the
+document still has exactly one `<style>` element, the site's own.
+
+The zoom lock next to it works the same way — same hook, same CSSOM mechanism, and
+likewise no stylesheet added.
 
 ## Scrolling performance
 
@@ -256,8 +353,10 @@ layer.
 * **Hardware acceleration was already on**, and always has been:
   `android:hardwareAccelerated="true"` on the activity. Nothing here renders in
   software.
-* **`enableZoom(true)` is free.** It maps to `WebSettings.setSupportZoom(true)`
-  and nothing else; it carries no per-frame cost.
+* **`enableZoom` carries no per-frame cost.** It maps to
+  `WebSettings.setSupportZoom` and nothing else. It is off, deliberately — see
+  [App-like behaviour](#app-like-behaviour) — and turning it back on would not
+  change how the page scrolls.
 * **`setUseWideViewPort(true)` is free for this site.** It would only cost a
   scaled composite if the layout width differed from the device width, and
   lyaideu.com declares `width=device-width`, so the scale factor is 1.0. The page
