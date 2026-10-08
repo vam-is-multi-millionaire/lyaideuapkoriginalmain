@@ -17,6 +17,7 @@ no bottom tabs, no progress bar and no other chrome of its own.
 | On-screen keyboard | Overlays the app without resizing it, so the page never shifts — see [The keyboard](#the-keyboard) |
 | JavaScript, cookies, storage | `JavaScriptMode.unrestricted`; DOM storage and multi-window support are enabled by the plugin; third party cookies are enabled for the payment and map iframes the site embeds |
 | In-site navigation | Handled entirely inside the WebView |
+| Sign in with Google | The account chooser runs in a Chrome Custom Tab and the result comes back into the WebView through an App Link — see [Google sign in](#google-sign-in) |
 | Page scrollbars | The WebView's own scrollbars are switched off, so the page owns the full screen — see [Chrome](#chrome) |
 | Scrolling | Hybrid composition, so the page draws to the window at the display's own refresh rate — see [Scrolling performance](#scrolling-performance) |
 | Page zoom | Off, so a pinch cannot magnify the layout — see [App-like behaviour](#app-like-behaviour) |
@@ -40,12 +41,15 @@ lib/
     web/
       web_view_page.dart           the WebView screen and its state
       link_policy.dart             in-app vs. external navigation rules
+      google_sign_in.dart          Google sign-in hand-off, in both directions
       file_picker.dart             MethodChannel client for uploads
       widgets/
         unavailable_view.dart      offline screen with Retry
 android/app/src/main/
   kotlin/com/lyaideu/app/
-    MainActivity.kt                hosts the WebView and the file picker
+    MainActivity.kt                hosts the WebView, the file picker and the
+                                   Google callback App Link
+tool/assetlinks/                   assetlinks.json to publish for the App Link
 tool/branding/                     launcher icon sources + generator script
 test/                              unit and widget tests
 ```
@@ -194,6 +198,120 @@ read as an app rather than as the website. Feedback now comes from the page's ow
 loading state, with the "No connection" screen reserved for genuine connectivity
 failures — which is the only case where the user cannot otherwise tell what
 happened.
+
+## Google sign in
+
+Tapping **Sign in with Google** used to land on a Google page with an *empty*
+account list and a "Use another account" box, as though the phone had no Google
+account on it. It is not a bug in the app and there is no WebView setting that
+fixes it, so this section explains what is actually happening and what the app
+does about it.
+
+### Why the WebView could never show the accounts
+
+lyaideu.com's Google button is an ordinary server-side OAuth 2.0 authorization
+code flow:
+
+```
+GET /google_login
+  -> 302  Set-Cookie: PHPSESSID=…      (the OAuth `state` is stored in it)
+         Location: https://accounts.google.com/o/oauth2/v2/auth?…
+                   &prompt=select_account
+                   &redirect_uri=https%3A%2F%2Flyaideu.com%2Fgoogle_callback.php
+GET /google_callback.php?code=…&state=…
+  -> the session is logged in, then redirected to the page that asked for it
+```
+
+Google builds the "choose an account" list out of **its own cookies in the
+browser profile** (`SID` / `SSID` on `google.com`). Chrome has them. An Android
+WebView has a completely separate cookie jar that has never seen Google, so with
+no session Google shows nothing and falls straight through to "Use another
+account" — the app behaves as if the phone had no Google account on it, and the
+user is pushed into typing a new one.
+
+Google deliberately does not enumerate the device's accounts into embedded web
+content. No `WebSettings` flag, no cookie, no injected script and no
+third-party-cookie switch puts the phone's accounts into that list. The only
+component on Android that has them is real Chrome, so real Chrome is where the
+account chooser has to happen.
+
+### The hand-off, and why the session still ends up in the app
+
+Chrome and the WebView cannot share cookies, so just opening the flow in Chrome
+would sign the user in to lyaideu.com *in Chrome* and leave the app logged out.
+The flow is therefore split in half, and each half happens where it belongs:
+
+| | Where | Why |
+| --- | --- | --- |
+| `GET /google_login` | **WebView** | its response is what creates the `PHPSESSID` holding the OAuth `state`, which the callback has to match |
+| `accounts.google.com` chooser | **Chrome Custom Tab** | the only place the phone's Google accounts are listed; one tap signs in |
+| `GET /google_callback.php` | **App Link → app** | a verified App Link hands it to the app as an `Intent` instead of to Chrome |
+| the same URL, replayed | **WebView** | it holds the matching `PHPSESSID`, so the server validates the state, exchanges the code and logs the session in — where the rest of the app can see it |
+
+So the user taps an account that is already on the phone once, and lands back in
+the app already signed in.
+
+### What changed
+
+| File | Change |
+| --- | --- |
+| `lib/src/web/google_sign_in.dart` | New. Owns the Google hosts, the callback check, the hand-off to Chrome and the callback channel |
+| `lib/src/web/web_view_page.dart` | A main-frame navigation to `accounts.google.com` is opened in a Custom Tab instead of being rendered; a callback is loaded into the WebView |
+| `MainActivity.kt` | Receives the callback `Intent` — including on a cold start — and forwards it over a `MethodChannel` |
+| `AndroidManifest.xml` | A verified App Link for `https://lyaideu.com/google_callback.php`, and the task affinity left at its default so the callback reuses the running activity |
+| `tool/assetlinks/assetlinks.json` | The file the website has to publish for that App Link to be trusted |
+
+The navigation delegate keeps the order it had. `/google_login` is the site's own
+page and still stays in the WebView; only the redirect *out* to Google is taken
+away, because that is the page the WebView cannot render. If the hand-off fails
+because the device has no browser at all, the navigation is allowed through
+rather than stranding the user on a dead button.
+
+### What the website has to publish
+
+One static file, at **`https://lyaideu.com/.well-known/assetlinks.json`**,
+`Content-Type: application/json`, no redirect:
+
+```json
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.lyaideu.app",
+      "sha256_cert_fingerprints": ["3B:EB:D4:C5:…:DE:A4"]
+    }
+  }
+]
+```
+
+A ready-made copy is in `tool/assetlinks/`, and `tool/assetlinks/README.md` has
+the exact commands for reading the fingerprints out of the debug and upload
+keystores. **The fingerprint in the committed file is the debug one**, so
+`flutter run` works immediately; the Play App Signing fingerprint has to be added
+to the same array before shipping, because Google re-signs the bundle with its
+own key.
+
+Until that file is live, Google still signs the user in — but in Chrome, so the
+app stays logged out. That is the only remaining dependency, and it is the whole
+of what "no PHP changes" means here.
+
+### The trade-offs, stated plainly
+
+* **The account chooser is Chrome's, not the app's.** It is the only place the
+  phone's accounts exist, so the app has nothing to imitate. Its address bar is
+  deliberately left visible: it is the one screen in the app that is not
+  LyaiDeu's own design, and seeing that the user really is on `accounts.google.com`
+  is worth the one line of chrome.
+* **Cancelling the Custom Tab** returns to the login page, signed out and
+  unchanged. Nothing is half-written, because the WebView never left `/login`.
+* **The App Link is scoped to one path.** An unqualified host-only filter would
+  pull every lyaideu.com link away from the browser, and an unverified one would
+  raise a chooser dialog on each one.
+* **The callback URL is validated before it is loaded.** It arrives in an `Intent`
+  any installed app is free to send, and the only thing done with one that passes
+  is load it inside the app's WebView, so `GoogleSignIn.isCallback` matches
+  `https` + the app's own host + that one path and nothing else.
 
 ## App-like behaviour
 
@@ -485,6 +603,9 @@ running the script if the logo ever changes.
   permission and a `FileProvider`; the gallery covers the site's upload cases.
 * `android/gradle.properties` disables Kotlin incremental compilation, which
   otherwise fails on Windows with *"Storage for … is already registered"*.
+* **Google sign-in needs `/.well-known/assetlinks.json` on the website** until
+  it is published, the login completes in Chrome instead of in the app — see
+  [Google sign in](#google-sign-in).
 * **The keyboard covers the bottom of the page.** That is deliberate — see
   [The keyboard](#the-keyboard) — but it means a field low on a long form may
   sit behind it until the user scrolls.
@@ -499,5 +620,7 @@ flutter test
 ```
 
 The tests cover the navigation policy (in-app vs. external), the file picker
-MethodChannel contract, the page geometry under a simulated keyboard, the WebView
-composition and chrome settings, and the offline view.
+MethodChannel contract, the Google sign-in hand-off (which URLs are taken away
+from the WebView, which are trusted as the callback, and the cold-start race),
+the page geometry under a simulated keyboard, the WebView composition and chrome
+settings, and the offline view.

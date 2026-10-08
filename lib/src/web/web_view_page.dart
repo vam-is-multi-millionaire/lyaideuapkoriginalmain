@@ -7,6 +7,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../app_config.dart';
 import '../app_theme.dart';
 import 'file_picker.dart';
+import 'google_sign_in.dart';
 import 'link_policy.dart';
 import 'widgets/unavailable_view.dart';
 
@@ -374,10 +375,18 @@ class _WebViewPageState extends State<WebViewPage> {
     );
   }
 
-  /// Applies the Android only extras and then loads the site.
+  /// Applies the Android only extras, listens for the Google callback and then
+  /// loads the site.
+  ///
+  /// A Google callback that arrived before Dart was listening — the App Link can
+  /// cold-start the app — is loaded *instead of* the home page rather than after
+  /// it, so the user never sees the wrong page and then a replacement.
   Future<void> _start() async {
     await _applyPlatformFeatures();
-    await _controller.loadRequest(Uri.parse(AppConfig.homeUrl));
+    final callback = await GoogleSignIn.attach(_completeGoogleSignIn);
+    await _controller.loadRequest(
+      Uri.parse(callback ?? AppConfig.homeUrl),
+    );
   }
 
   Future<void> _applyPlatformFeatures() async {
@@ -481,14 +490,44 @@ class _WebViewPageState extends State<WebViewPage> {
     if (!request.isMainFrame) return NavigationDecision.navigate;
 
     final url = Uri.tryParse(request.url);
-    if (url == null || !LinkPolicy.isExternal(url)) {
+    if (url == null) return NavigationDecision.navigate;
+
+    // Google's account chooser is the one page the WebView cannot render
+    // usefully: it lists the accounts from Chrome's cookies, which the WebView
+    // does not have, so it shows an empty list and pushes the user into typing a
+    // new address. Chrome is where the phone's accounts are, so the sign-in
+    // runs there. See [GoogleSignIn] for the whole round trip.
+    if (GoogleSignIn.isSignIn(url)) {
+      if (await GoogleSignIn.handOffToChrome(url) || !mounted) {
+        return NavigationDecision.prevent;
+      }
+      // No browser on the device to hand off to. Letting the WebView try is
+      // still better than stranding the user on a dead button, and it lands
+      // them on the plain email form they can still sign in with.
       return NavigationDecision.navigate;
     }
+
+    if (!LinkPolicy.isExternal(url)) return NavigationDecision.navigate;
 
     if (!await LinkPolicy.openExternally(url) && mounted) {
       _reportUnhandledLink();
     }
     return NavigationDecision.prevent;
+  }
+
+  /// Finishes a Google sign-in that Chrome sent back through the App Link.
+  ///
+  /// The URL is Google's redirect to LyaiDeu's own callback path, carrying the
+  /// authorization code and the `state` that the WebView's own cookie jar holds
+  /// the other half of. Loading it here — rather than letting Chrome load it —
+  /// is what puts the session in the WebView, which is the only place the rest
+  /// of the app can see it.
+  ///
+  /// See [GoogleSignIn.isCallback] for why the URL is checked again here: it
+  /// arrived from an `Intent` any installed app can send.
+  Future<void> _completeGoogleSignIn(String url) async {
+    if (!mounted || !GoogleSignIn.isCallback(url)) return;
+    await _controller.loadRequest(Uri.parse(url));
   }
 
   void _reportUnhandledLink() {

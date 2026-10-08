@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.lyaideu.app",
+      "sha256_cert_fingerprints": [
+        "3B:EB:D4:C5:CF:38:BA:E2:D3:D6:DE:0A:D9:AA:D5:AC:91:0C:EF:24:0B:B6:4A:C8:E5:64:BD:D0:D6:32:DE:A4"
+      ]
+    }
+  }
+]

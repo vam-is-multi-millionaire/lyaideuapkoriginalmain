@@ -15,7 +15,6 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:taskAffinity=""
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
@@ -44,6 +43,32 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+
+            <!-- Google sign-in callback. Google redirects the account chooser to
+                 https://lyaideu.com/google_callback.php once the user has picked an
+                 account, and a verified App Link hands that navigation to this app
+                 instead of to Chrome. The app then replays it inside its WebView,
+                 which is where the OAuth state and therefore the resulting session
+                 live, so the user lands back in the app already signed in.
+
+                 autoVerify is what makes this work: the website serves a
+                 /.well-known/assetlinks.json naming this app's signing
+                 certificate, which lets Android trust the claim instead of showing
+                 the user a chooser on every sign-in. See "Google sign in" in the
+                 README.
+
+                 The filter is scoped to that single path on purpose. An unqualified
+                 host-only filter would pull every lyaideu.com link away from the
+                 browser, and an unverified one would raise a disambiguation dialog
+                 on each one. The task affinity is also left at its default, so the
+                 callback reuses this task and singleTop delivers it to the activity
+                 already running, with its WebView and page intact. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https" android:host="lyaideu.com" android:pathPrefix="/google_callback.php"/>
+            </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
@@ -62,9 +87,14 @@
             <data android:mimeType="text/plain"/>
         </intent>
         <!-- url_launcher needs to see the handlers for the schemes LinkPolicy
-             hands to the operating system, such as tel: and mailto:. -->
+             hands to the operating system, such as tel: and mailto:.
+             BROWSABLE on the https entry is what makes browsers and Chrome
+             Custom Tabs visible to the plugin on Android 11+, which is how
+             "Sign in with Google" finds the browser to run the account
+             chooser in. -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
         </intent>
         <intent>
