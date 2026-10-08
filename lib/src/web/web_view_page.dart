@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
@@ -9,7 +10,24 @@ import '../app_theme.dart';
 import 'file_picker.dart';
 import 'google_sign_in.dart';
 import 'link_policy.dart';
+import 'widgets/close_confirm_dialog.dart';
 import 'widgets/unavailable_view.dart';
+
+/// What the back button should do.
+///
+/// Lives at the top level rather than inside [WebViewPage] because Dart does not
+/// allow a nested enum, and [WebViewPage.backAction] is the only thing that
+/// produces one.
+enum BackAction {
+  /// Walk back through the WebView's history.
+  history,
+
+  /// Nothing left to go back to, and the user is on the site root: ask first.
+  confirmClose,
+
+  /// Nothing left to go back to, away from the root: close the app.
+  close,
+}
 
 /// Full screen [WebView] of the LyaiDeu website.
 ///
@@ -214,6 +232,60 @@ class WebViewPage extends StatefulWidget {
   /// upgraded, because it is the only reason to prefer the texture layer.
   static const bool hybridComposition = true;
 
+  /// Whether a back press on the site root has to be confirmed first.
+  ///
+  /// A browser tab at its start page goes nowhere when you press back, so a back
+  /// press on the home page is the one press in the whole app that would take
+  /// the user somewhere they did not ask for — out of the app. Android closes an
+  /// activity the instant its history is empty, so without this the home page
+  /// and "the app is gone" are the same gesture.
+  ///
+  /// Turning it off restores the bare behaviour: one press, no question. The
+  /// other two cases are unaffected either way, because they are about the
+  /// *history*, not the URL — a back press that still has somewhere to go takes
+  /// it, and a back press that is about to close the app from a deeper page is
+  /// what Android users already expect to close it.
+  static const bool confirmCloseOnHomePage = true;
+
+  /// Resolves what a back press does.
+  ///
+  /// History is checked first and always wins. The site is a set of ordinary
+  /// pages, so the user pressing back on a product or the cart expects to go to
+  /// the page before it, and it must not be interrupted by a question about
+  /// closing an app they are still browsing.
+  ///
+  /// Only once there is nothing left to go back to does the URL matter, and then
+  /// only to decide between asking and closing. A user who has been bounced from
+  /// /login to a callback and back — the Google sign-in — or who landed on a deep
+  /// link with no history behind it, closes straight away rather than being asked
+  /// about a decision they were not in the middle of making.
+  static BackAction backAction({
+    required bool canGoBack,
+    required bool onHomePage,
+    required bool confirmClose,
+  }) {
+    if (canGoBack) return BackAction.history;
+    return onHomePage && confirmClose
+        ? BackAction.confirmClose
+        : BackAction.close;
+  }
+
+  /// Whether [url] is the site root, the page [confirmCloseOnHomePage] guards.
+  ///
+  /// Compared on path rather than on the whole URL: the home page is reached as
+  /// `/`, as `/index` and as `/?q=search`, and a search result *is* still the
+  /// home page the user opened the app on. Any other LyaiDeu path — the cart, a
+  /// product, /profile — is a page they navigated into and back out of
+  /// normally.
+  static bool isHomePage(Uri url) {
+    if (url.host.toLowerCase() != Uri.parse(AppConfig.homeUrl).host.toLowerCase()) {
+      return false;
+    }
+
+    final path = url.path.toLowerCase();
+    return path.isEmpty || path == '/' || path == '/index' || path == '/index.php';
+  }
+
   @override
   State<WebViewPage> createState() => _WebViewPageState();
 }
@@ -228,9 +300,14 @@ class _WebViewPageState extends State<WebViewPage> {
   /// Whether a page failed to load and the offline view is covering the site.
   bool _isUnavailable = false;
 
-  /// Set once the WebView is known to have no history left, which lets the
-  /// framework close the app on the next back press.
-  bool _allowPop = false;
+  /// The URL the WebView is currently on, kept so a back press can tell the site
+  /// root from any other page without asking the platform over a channel.
+  ///
+  /// `onPageStarted` is the point at which a navigation has been committed, so
+  /// this is the page on screen rather than one merely requested. `currentUrl()`
+  /// would be authoritative too, but a back press is answered synchronously
+  /// from this, which keeps the dialog from appearing a frame late.
+  Uri? _currentUrl;
 
   /// Takes the text selection handles and the long press "Copy / Share" menu
   /// away from the page body.
@@ -436,7 +513,10 @@ class _WebViewPageState extends State<WebViewPage> {
 
   void _handlePageStarted(String url) {
     if (!mounted) return;
-    setState(() => _isUnavailable = false);
+    setState(() {
+      _isUnavailable = false;
+      _currentUrl = Uri.tryParse(url);
+    });
   }
 
   /// Takes the browser's text selection and zoom gestures off the page once it
@@ -543,17 +623,43 @@ class _WebViewPageState extends State<WebViewPage> {
     unawaited(_controller.reload());
   }
 
-  /// Walks back through the WebView history, or closes the app once there is
-  /// nothing left to go back to.
+  /// Answers the system back button.
+  ///
+  /// Three cases, resolved by [WebViewPage.backAction]: walk back through the
+  /// WebView's history, ask before closing, or close.
+  ///
+  /// Closing is [SystemNavigator.pop], which finishes the Android activity and
+  /// lets the app leave the screen. It used to be `Navigator.pop`, and that is
+  /// where the black screen came from: [WebViewPage] is the only route in the
+  /// app, so popping it left the [Navigator] with nothing to draw and the window
+  /// stayed up showing — nothing. The activity was never finished, the app
+  /// simply had no page left in it.
+  ///
+  /// `canPop` is false for the whole app so the framework never pops this route
+  /// on its own. The back button is answered here and nowhere else, which is
+  /// what keeps that from being reachable again.
   Future<void> _handleBackPressed() async {
-    if (await _controller.canGoBack()) {
-      await _controller.goBack();
-      return;
-    }
+    final action = WebViewPage.backAction(
+      canGoBack: await _controller.canGoBack(),
+      onHomePage: WebViewPage.isHomePage(_currentUrl ?? Uri.parse(AppConfig.homeUrl)),
+      confirmClose: WebViewPage.confirmCloseOnHomePage,
+    );
 
+    switch (action) {
+      case BackAction.history:
+        await _controller.goBack();
+      case BackAction.confirmClose:
+        if (!mounted) return;
+        if (await CloseConfirmDialog.ask(context)) _close();
+      case BackAction.close:
+        _close();
+    }
+  }
+
+  /// Leaves the screen for good.
+  void _close() {
     if (!mounted) return;
-    setState(() => _allowPop = true);
-    Navigator.of(context).pop();
+    SystemNavigator.pop();
   }
 
   @override
@@ -564,7 +670,8 @@ class _WebViewPageState extends State<WebViewPage> {
     final pageInsets = WebViewPage.pageInsets(MediaQuery.of(context));
 
     return PopScope(
-      canPop: _allowPop,
+      // Never let the framework pop this route. See [_handleBackPressed].
+      canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_handleBackPressed());
       },

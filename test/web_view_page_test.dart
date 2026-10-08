@@ -208,6 +208,96 @@ void main() {
 
   // These are the two places the app is deliberately *less* like a browser, so
   // they are pinned here rather than left to a default that could drift back.
+  group('the back button', () {
+    test('asks before closing when the user is on the home page', () {
+      // The home page is the one press that would take the user somewhere they
+      // did not ask for — out of the app — so it asks rather than just leaving.
+      expect(WebViewPage.confirmCloseOnHomePage, isTrue);
+    });
+
+    test('walks the history first, and never asks while it can', () {
+      // The site is ordinary pages: pressing back on a product or the cart has to
+      // go to the page before it. A question about closing the app would break
+      // that, so history wins over the URL no matter which page it is.
+      for (final onHomePage in [true, false]) {
+        expect(
+          WebViewPage.backAction(
+            canGoBack: true,
+            onHomePage: onHomePage,
+            confirmClose: true,
+          ),
+          BackAction.history,
+          reason: 'history must win when onHomePage is $onHomePage',
+        );
+      }
+    });
+
+    test('asks on the root with no history, and closes elsewhere', () {
+      expect(
+        WebViewPage.backAction(
+          canGoBack: false,
+          onHomePage: true,
+          confirmClose: true,
+        ),
+        BackAction.confirmClose,
+      );
+      // A deep link with nothing behind it, or a page arrived at after the
+      // Google callback, closes straight away: the user was not in the middle of
+      // a browsing session on the home page to interrupt.
+      expect(
+        WebViewPage.backAction(
+          canGoBack: false,
+          onHomePage: false,
+          confirmClose: true,
+        ),
+        BackAction.close,
+      );
+    });
+
+    test('closes without asking when the confirmation is switched off', () {
+      // One flag takes it back to the bare Android behaviour.
+      expect(
+        WebViewPage.backAction(
+          canGoBack: false,
+          onHomePage: true,
+          confirmClose: false,
+        ),
+        BackAction.close,
+      );
+    });
+
+    test('treats every route to the home page as the home page', () {
+      // The site serves it as /, as /index and with a search query on it, and a
+      // search result is still the page the user opened the app on.
+      for (final url in [
+        'https://lyaideu.com/',
+        'https://lyaideu.com',
+        'https://lyaideu.com/index',
+        'https://lyaideu.com/index.php',
+        'https://lyaideu.com/?q=momo',
+        'https://lyaideu.com/index?q=momo',
+        'https://LYAIDEU.com/',
+      ]) {
+        expect(WebViewPage.isHomePage(Uri.parse(url)), isTrue, reason: url);
+      }
+    });
+
+    test('but not the pages the user navigated into', () {
+      for (final url in [
+        'https://lyaideu.com/login',
+        'https://lyaideu.com/profile',
+        'https://lyaideu.com/menu',
+        'https://lyaideu.com/product/42',
+        // A lookalike host must never be read as the home page, or back on it
+        // would close the app instead of navigating.
+        'https://lyaideu.com.example.org/',
+        'https://accounts.google.com/',
+      ]) {
+        expect(WebViewPage.isHomePage(Uri.parse(url)), isFalse, reason: url);
+      }
+    });
+  });
+
   group('app-like behaviour', () {
     test('does not let a pinch magnify the whole layout', () {
       // A two finger pinch that silently zooms the page is browser chrome in an

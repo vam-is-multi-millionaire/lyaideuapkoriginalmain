@@ -23,7 +23,7 @@ no bottom tabs, no progress bar and no other chrome of its own.
 | Page zoom | Off, so a pinch cannot magnify the layout — see [App-like behaviour](#app-like-behaviour) |
 | Text selection | Off on the page body, kept working in form fields — see [App-like behaviour](#app-like-behaviour) |
 | Loading indicator | None. The app draws no progress bar; the page loads against the white surface — see [Chrome](#chrome) |
-| Back button | Goes back through the WebView history, exits once there is none |
+| Back button | Goes back through the WebView history; on the home page it asks before closing — see [The back button](#the-back-button) |
 | Offline / network errors | Full screen "No connection" view with a Retry button |
 | External links | `tel:`, `mailto:`, social and chat links open in the matching app; everything else stays in the WebView |
 | File / image upload | Native Storage Access Framework picker behind a `MethodChannel` |
@@ -39,12 +39,14 @@ lib/
     app_config.dart                site URL and app name
     app_theme.dart                 brand colour and ThemeData
     web/
-      web_view_page.dart           the WebView screen and its state
+      web_view_page.dart           the WebView screen, its state and the back
+                                   button policy
       link_policy.dart             in-app vs. external navigation rules
       google_sign_in.dart          Google sign-in hand-off, in both directions
       file_picker.dart             MethodChannel client for uploads
       widgets/
         unavailable_view.dart      offline screen with Retry
+        close_confirm_dialog.dart  No / Yes before closing from the home page
 android/app/src/main/
   kotlin/com/lyaideu/app/
     MainActivity.kt                hosts the WebView, the file picker and the
@@ -516,6 +518,70 @@ frames on time, 16.6 ms is one dropped, and the p90 is what the eye notices. Use
 Chrome on the same device as the control: it is the same page in the same renderer,
 and it sets the ceiling.
 
+## The back button
+
+Back does one of three things, resolved by `WebViewPage.backAction`:
+
+| | Condition | Result |
+| --- | --- | --- |
+| `history` | the WebView has somewhere to go back to | walk back, exactly as a browser |
+| `confirmClose` | no history, and the user is on the home page | ask first — **No** / **Yes** |
+| `close` | no history, anywhere else | close the app |
+
+### Closing is `SystemNavigator.pop`, not `Navigator.pop`
+
+This is what the black screen was, and it is worth writing down because the two
+calls look interchangeable and are not.
+
+`WebViewPage` is the app's **only** route — it is `MaterialApp.home`, with nothing
+pushed on top of it. So when the history ran out, the old code set
+`canPop: true` and called `Navigator.pop()`, which popped the last and only route
+and left the `Navigator` with nothing to draw. The activity was never finished:
+the window stayed up with no page in it, which is a black screen, and pressing
+back again did nothing because there was no route left to pop.
+
+```dart
+// Before: pops the only route and leaves an empty window behind.
+setState(() => _allowPop = true);
+Navigator.of(context).pop();
+
+// After: finishes the activity, so the app actually leaves the screen.
+SystemNavigator.pop();
+```
+
+`PopScope.canPop` is now `false` for the whole app, so the framework never pops
+this route on its own. Every back press is answered in
+`_WebViewPageState._handleBackPressed` and nowhere else, which is what keeps the
+empty-window state from being reachable again rather than merely fixed.
+
+### Why only the home page asks
+
+A back press that still has somewhere to go always takes it, whatever the page.
+The site is ordinary pages, so pressing back on a product or the cart expects to
+land on the page before it, and interrupting that with a question about closing
+the app would be wrong.
+
+So the question only appears at the one press that would otherwise take the user
+somewhere they did not ask for — out of the app, from a start page where a
+browser tab would simply go nowhere. That is also where Android is least
+informative: it closes an activity the moment its history is empty, so without
+the question the home page and "the app is gone" would be one gesture.
+
+`WebViewPage.isHomePage` treats `/`, `/index`, `/index.php` and a search query on
+any of them as the home page, because a search result is still the page the user
+opened the app on. A lookalike host never counts, or back on it would close the
+app instead of navigating.
+
+`WebViewPage.confirmCloseOnHomePage` is `true`; it is the one flag that takes
+this back to the bare Android behaviour.
+
+### Dismissing the dialog means No
+
+Tapping the barrier or pressing back on the dialog returns `null`, and
+`CloseConfirmDialog.ask` reads that as **No**. Anything else would make a stray
+back press close the app, which is the single thing the dialog exists to
+prevent.
+
 ## The keyboard
 
 **The keyboard overlays the app. It never resizes, pans or shifts it.** Opening
@@ -622,5 +688,7 @@ flutter test
 The tests cover the navigation policy (in-app vs. external), the file picker
 MethodChannel contract, the Google sign-in hand-off (which URLs are taken away
 from the WebView, which are trusted as the callback, and the cold-start race),
-the page geometry under a simulated keyboard, the WebView composition and chrome
-settings, and the offline view.
+the back button policy (history first, ask on the root, close elsewhere, and what
+counts as the home page) and the close dialog including that dismissing it means
+No, the page geometry under a simulated keyboard, the WebView composition and
+chrome settings, and the offline view.
