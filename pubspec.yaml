@@ -19,6 +19,11 @@ dependencies:
   webview_flutter_android: ^4.14.1
   # Opens tel:, mailto: and social links in the matching external app.
   url_launcher: ^6.3.2
+  # Push notifications. Pinned exactly (5.5.2, OneSignal Flutter SDK stable
+  # channel) because the native iOS and Android SDKs underneath it are pinned
+  # the same way. Android only: OneSignal registers with FCM itself, so this
+  # needs no google-services.json and no Google Services Gradle plugin.
+  onesignal_flutter: 5.5.2
 
 dev_dependencies:
   flutter_test:
