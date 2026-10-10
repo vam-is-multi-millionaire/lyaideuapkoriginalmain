@@ -29,11 +29,57 @@ void main() {
     testWidgets('asks the question and offers exactly No and Yes', (tester) async {
       await tester.pumpWidget(wrap(const CloseConfirmDialog()));
 
-      expect(find.text('Close app?'), findsOneWidget);
-      expect(find.text('Are you sure you want to close application?'),
-          findsOneWidget);
+      expect(find.text(CloseConfirmDialog.question), findsOneWidget);
       expect(find.widgetWithText(TextButton, 'No'), findsOneWidget);
       expect(find.widgetWithText(TextButton, 'Yes'), findsOneWidget);
+      // No title band: the sentence is the whole message, which is most of
+      // where the height went.
+      expect(find.byType(Text), findsExactly(3));
+    });
+
+    testWidgets('is compact, so it reads as a question and not a slab',
+        (tester) async {
+      // Measured through showDialog, because the size a dialog reports depends on
+      // the constraints it is given: dropped straight into a Scaffold body it
+      // stretches to fill the whole screen, which says nothing about its real
+      // height.
+      await tester.pumpWidget(askLauncher((_) {}));
+      await tester.tap(find.text('ask'));
+      await tester.pumpAndSettle();
+
+      // Measured on the dialog's own surface, not on the AlertDialog widget:
+      // that one fills the screen it is given and reports the full height, which
+      // says nothing about the box the user actually sees.
+      final surface = find
+          .ancestor(
+            of: find.text(CloseConfirmDialog.question),
+            matching: find.byType(Material),
+          )
+          .first;
+
+      // The Material default stacks a title, the sentence and a 48 px action
+      // band, which came out around 180 px tall for one short question.
+      expect(tester.getSize(surface).height, lessThan(140));
+      // One line of text, not a wrapped paragraph.
+      expect(
+        tester.getSize(find.text(CloseConfirmDialog.question)).height,
+        lessThan(40),
+      );
+    });
+
+    testWidgets('keeps its tap targets usable', (tester) async {
+      // Compact must not mean hard to press: 40 px is the Material minimum for a
+      // comfortable button and is deliberately not shrunk further.
+      await tester.pumpWidget(wrap(const CloseConfirmDialog()));
+      await tester.pumpAndSettle();
+
+      for (final label in ['No', 'Yes']) {
+        expect(
+          tester.getSize(find.widgetWithText(TextButton, label)).height,
+          greaterThanOrEqualTo(40),
+          reason: '$label should stay a comfortable tap target',
+        );
+      }
     });
 
     testWidgets('Yes means close the app', (tester) async {

@@ -582,6 +582,35 @@ Tapping the barrier or pressing back on the dialog returns `null`, and
 back press close the app, which is the single thing the dialog exists to
 prevent.
 
+### The dialog is deliberately compact
+
+The stock `AlertDialog` is built for a dialog that has something to say — a
+title, a paragraph and up to three actions, each with generous padding and a
+48 px action band. Stacked on the one short sentence this needs, that measured
+**188 px tall** and read as a slab: a large bold heading, the sentence again
+underneath it, and two buttons floating far below.
+
+Every part is trimmed rather than the widget replaced, so the framework's focus
+handling, barrier, dismissal and Material shape are all kept:
+
+| | Material default | Here |
+| --- | --- | --- |
+| Title | `titleLarge`, its own 24 px band | dropped; the sentence is the whole message |
+| Text | `bodyLarge` | `bodyMedium` |
+| Content padding | 24 px all round | 20 px sides, 20 px top, 0 before the buttons |
+| Actions | 24 px band, 8 px above | flush under the text, 4 px below |
+| Buttons | 40 px tall, **64 px min width** | 40 px tall, **min width dropped** so each hugs its label |
+| Inset | 40 px sides | 48 px sides |
+
+That takes it to **91 px**, less than half, and the text starts 20 px from the
+edge. The 64 px minimum button width is the one that did the most for the
+*look*: it is why "No" and "Yes" sat with a gap of empty button between them.
+
+Touch targets are deliberately **not** shrunk further. 40 px is the Material
+minimum for a comfortable tap target, and `padding` is kept at the default 12 px
+so the labels do not clip at large text scales. `compact` here means less
+padding and no duplicated heading — not harder to press.
+
 ## The keyboard
 
 **The keyboard overlays the app. It never resizes, pans or shifts it.** Opening
