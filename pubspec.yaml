@@ -41,7 +41,7 @@ flutter_launcher_icons:
   android: true
   ios: false
   image_path: "tool/branding/app_icon.png"
-  adaptive_icon_background: "#E76608"
+  adaptive_icon_background: "#F05F02"
   adaptive_icon_foreground: "tool/branding/app_icon_foreground.png"
   adaptive_icon_monochrome: "tool/branding/app_icon_foreground.png"
   # The foreground already leaves its own margin, so no extra shrink is applied.

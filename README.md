@@ -24,7 +24,7 @@ no bottom tabs, no progress bar and no other chrome of its own.
 | Text selection | Off on the page body, kept working in form fields — see [App-like behaviour](#app-like-behaviour) |
 | Loading indicator | None. The app draws no progress bar; the page loads against the white surface — see [Chrome](#chrome) |
 | Back button | Goes back through the WebView history; on the home page it asks before closing — see [The back button](#the-back-button) |
-| Push notifications | OneSignal — see [Notifications](#notifications) |
+| Push notifications | OneSignal, carrying the LyaiDeu road logo — see [Notifications](#notifications) and [Branding](#branding) |
 | Offline / network errors | Full screen "No connection" view with a Retry button |
 | External links | `tel:`, `mailto:`, social and chat links open in the matching app; everything else stays in the WebView |
 | File / image upload | Native Storage Access Framework picker behind a `MethodChannel` |
@@ -58,7 +58,8 @@ android/app/src/main/
     MainActivity.kt                hosts the WebView, the file picker and the
                                    Google callback App Link
 tool/assetlinks/                   assetlinks.json to publish for the App Link
-tool/branding/                     launcher icon sources + generator script
+tool/branding/                     the official logo, the generator script and
+                                   the icon masters it produces
 test/                              unit and widget tests
 ```
 
@@ -751,6 +752,16 @@ though: the wrapper is platform neutral, and the iOS half would need the
 Notification Service Extension and its shared App Group added to the Xcode
 project.
 
+### The notification carries the logo
+
+The status bar icon is the LyaiDeu road as a white silhouette, and the square
+icon beside the notification text on Android 7.1+ is the logo in full colour.
+Both are generated from the same `logooflyaideu.png` as the launcher icon — see
+[Branding](#branding) for why the status bar one cannot simply be a copy of the
+PNG, and for the one thing to watch: **a small icon set on a message in the
+OneSignal dashboard overrides the app default**, so a message that already names
+an icon keeps using it.
+
 ### Verifying
 
 ```bash
@@ -766,17 +777,74 @@ dashboard as a duplicate.
 
 ## Branding
 
-The icon is derived from the site's own logo (`tool/branding/source/site_favicon.png`),
-recoloured to white on the `#E76608` brand background. The script needs Pillow
-(`pip install pillow`):
+Every piece of artwork is derived from one file,
+**`tool/branding/logooflyaideu.png`**. Nothing is drawn by hand. The script
+needs Pillow (`pip install pillow`):
 
 ```bash
-python tool/branding/generate_icons.py   # rebuild tool/branding/*.png and the splash
-dart run flutter_launcher_icons          # rebuild android res/mipmap-*
+python tool/branding/generate_icons.py   # every icon + the splash mark
+dart run flutter_launcher_icons          # the Android mipmap-* / adaptive layers
 ```
 
-Drop a refreshed copy of the site favicon into `tool/branding/source/` before
-running the script if the logo ever changes.
+| Output | Goes to |
+| --- | --- |
+| `app_icon.png` | legacy launcher icon, via `flutter_launcher_icons` |
+| `app_icon_foreground.png` | adaptive foreground layer, same |
+| `splash_mark.png` | `@drawable/splash_mark`, white on the brand orange |
+| `notification_icon.png` | `@drawable/ic_stat_onesignal_default` |
+| `notification_large_icon.png` | `@drawable/ic_onesignal_large_icon_default` |
+
+The per-density copies under `android/.../res/drawable-*dpi/` are written for
+**every** bucket. A resource that only exists for one density cannot be resolved
+on the others, which breaks the launch background on most devices rather than
+on one.
+
+Drop a replacement `logooflyaideu.png` in before running the script if the
+brand ever changes. Nothing else needs editing.
+
+### The brand colour comes from the logo
+
+`#F05F02` is sampled out of the logo, not picked separately, and it is written
+down in three places that have to agree: `BRAND` in `generate_icons.py`,
+`brand_primary` in `android/.../res/values/colors.xml`, and `AppTheme.primary`
+in `lib/src/app_theme.dart`. It replaced the earlier `#E76608`, which was the
+old favicon-derived orange and was visibly not the same colour as this logo.
+
+### Why the notification icon is not the logo file
+
+Android renders a notification's small icon as a **silhouette**: it keeps only
+the alpha channel and paints the shape in the system tint, which on every
+launcher since Lollipop is white. The logo PNG therefore cannot be used as-is.
+Its orange background is fully opaque, and an opaque background would paint as
+a solid white *square* across the whole status bar.
+
+So `ic_stat_onesignal_default` is generated white-on-transparent, and with two
+adjustments for a 24dp target:
+
+* **the dashes are filled in.** They are about a pixel wide at that size; as
+  holes they alias into a scalloped edge, where a solid stroke still reads as a
+  road.
+* **the stroke is grown** by roughly 40%. The logo's road is ~8% of the icon's
+  width, which is 2px of a 24px icon — legible but far more delicate than the
+  shapes the status bar usually carries.
+
+`ic_onesignal_large_icon_default`, the square icon beside the text on Android
+7.1+, *is* shown in colour, so that one is the logo as-is.
+
+### How the notification icons get picked up
+
+No code is involved. The SDK looks up its default status bar icon by name and
+takes the first that exists (`NotificationDisplayBuilder.kt`):
+
+```
+ic_stat_onesignal_default  ->  corona_statusbar_icon_default
+->  ic_os_notification_fallback_white_24dp  ->  its own bundled bell
+```
+
+Generating the first name is therefore what replaces the default bell. Worth
+knowing that **a small icon set on a message in the OneSignal dashboard
+overrides this** — the dashboard value is resolved first, so an existing
+message that already names an icon will keep using it.
 
 ## Notes and limitations
 

@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- LyaiDeu primary brand colour. -->
-    <color name="brand_primary">#E76608</color>
+    <!-- LyaiDeu primary brand colour. Sampled from the official logo
+         (tool/branding/logooflyaideu.png) rather than picked separately, so the
+         splash, the launcher icon and the in-app UI are all the same orange.
+         tool/branding/generate_icons.py carries the same value in BRAND. -->
+    <color name="brand_primary">#F05F02</color>
     <!-- Page background, matched to the website so the app never flashes. -->
     <color name="app_background">#FFFFFF</color>
-	<color name="ic_launcher_background">#E76608</color>
+	<color name="ic_launcher_background">#F05F02</color>
 </resources>
