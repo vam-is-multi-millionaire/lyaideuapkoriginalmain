@@ -13,16 +13,27 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const channel = MethodChannel('com.lyaideu.app/location_permission');
+  const channel = MethodChannel('com.lyaideu.app/permissions');
 
   /// Stands in for the native side, so the whole flow can be driven without a
   /// device.
+  ///
+  /// Location and notifications now share this one channel, so a stub that
+  /// answered every call would hide a handler asking about the wrong permission.
+  /// Asserting the target here is part of what is being tested.
   void stubNative({bool granted = false, bool? requestResult}) {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
+          expect(
+            (call.arguments as Map)['target'],
+            'location',
+            reason: 'the geolocation handler must only ever ask about location',
+          );
           switch (call.method) {
             case 'isGranted':
               return granted;
+            case 'canAsk':
+              return false;
             case 'request':
               return requestResult ?? granted;
           }
@@ -108,7 +119,6 @@ void main() {
             if (call.method == 'request') requests++;
             return true;
           });
-
       final response = await LocationPermissions.respondTo(
         const GeolocationPermissionsRequestParams(origin: 'https://lyaideu.com'),
       );
@@ -174,9 +184,16 @@ void main() {
       expect(response.allow, isFalse);
     });
 
-    test('isGranted reports false rather than throwing', () async {
+    test('isGranted throws, so a caller can tell it apart from a refusal', () async {
       clearNative();
-      expect(await LocationPermissions.isGranted(), isFalse);
+      // The distinction matters to AppPermissions: a `false` here is the user
+      // saying no and the question was put, whereas a throw means it never
+      // reached them. Collapsing the two would let one transient failure be
+      // recorded as "asked".
+      await expectLater(
+        LocationPermissions.isGranted(),
+        throwsA(isA<MissingPluginException>()),
+      );
     });
   });
 }

@@ -4,8 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'src/app.dart';
-import 'src/notifications/notification_permission.dart';
 import 'src/notifications/one_signal_service.dart';
+import 'src/permissions/app_permissions.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,34 +23,36 @@ void main() {
     ),
   );
 
-  // Start OneSignal before the first frame, so registration is under way
-  // while the WebView is still being set up rather than after it.
+  // Both of these are deliberately not awaited.
   //
-  // Deliberately not awaited. `OneSignal.initialize` returns once the SDK has
-  // been configured locally — it is a couple of platform channel round trips —
-  // and the device registers with OneSignal's own servers afterwards. Holding
-  // `runApp` for it would delay the site by that much for no gain.
+  // `OneSignal.initialize` returns once the SDK has been configured locally — a
+  // couple of platform channel round trips — and the device registers with
+  // OneSignal's own servers afterwards, so awaiting it would delay the site for
+  // that much and gain nothing. OneSignal sends no messages today anyway;
+  // lyaideu.com never calls its API. See README.
   //
-  // The permission prompt is chained onto the *same* future rather than started
-  // alongside it. Asking is a call into the SDK, so it has to happen after the
-  // SDK is up, and ordering it here means the first launch asks exactly once
-  // however long initialization took.
+  // The permission requests are not awaited either, but for the opposite
+  // reason: they put a system dialog in front of the user, and holding `runApp`
+  // until they are answered would leave the app showing nothing at all — not
+  // even a frame — for as long as the user takes to read them.
   //
-  // A failure is logged rather than thrown: notifications are not what this
-  // app is, and a push SDK that cannot start must not stop the WebView from
-  // loading lyaideu.com. It also leaves the "asked" flag unwritten, so the next
-  // launch asks again rather than the prompt being lost to a bad network.
+  // Failures are logged rather than thrown: notifications and location are not
+  // what this app is, and a permission flow that cannot start must not stop the
+  // WebView from loading lyaideu.com.
   unawaited(_startNotifications());
+  unawaited(AppPermissions.requestOnLaunch());
 
   runApp(const LyaideuApp());
 }
 
-/// Brings push notifications up, then asks for permission if this is the
-/// user's first launch.
+/// Starts the push SDK.
+///
+/// The permission question is *not* here. It goes through [AppPermissions] like
+/// everything else, so notifications and location share one policy rather than
+/// this file quietly holding a second one.
 Future<void> _startNotifications() async {
   try {
     await OneSignalService.initialize();
-    await NotificationPermission.requestOnFirstLaunch();
   } on Object catch (error) {
     debugPrint('Push notifications could not be started: $error');
   }

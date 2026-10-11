@@ -47,6 +47,9 @@ lib/
                                    session cookies
       local_notifications.dart     the ongoing, undismissable system notification
       notification_center.dart     polling, the "cannot be cleared" lock, alerting
+    permissions/
+      app_permissions.dart         the one policy for asking for notifications
+                                   and location, on every launch until granted
     web/
       web_view_page.dart           the WebView screen, its state and the back
                                    button policy
@@ -383,17 +386,23 @@ The embedded Google map needs none of this: the site passes it coordinates.
 
 ### When the question is asked
 
-Only when the website asks, which is only after the user has tapped a button
-that says they want their location. **Nothing is requested at launch.** The site
-used to show a first-visit location banner and removed it — *"it interrupted the
-landing page on every new visit"* — and asking again at the app level would
-reintroduce that interruption somewhere the user cannot see it coming.
+Twice over, and for two different reasons.
 
-No dialog of the app's own is drawn either. The user goes from tapping the
-website's button straight to the Android system prompt, which is what Chrome
-does, and it keeps the app's founding rule true: the app draws nothing over the
-page. A refusal is reported by the website itself, in the place the user is
-already looking.
+**When the website asks.** That is only after the user has tapped a button on
+the checkout map, the address form or phone sign-up that says they want their
+location. Nothing is prompted there that the user did not already ask for.
+
+**And once per launch, on top.** If the permission is still not granted,
+`AppPermissions.requestOnLaunch` asks again — see
+[Permission is asked on every launch](#permission-is-asked-on-every-launch-until-it-is-granted)
+for why a refusal no longer ends the conversation. Between them, the two covers
+mean a user who never opens the checkout still gets asked, and a user who opens
+it gets asked exactly when they wanted to be.
+
+No dialog of the app's own is drawn in either case. The user goes straight from
+a tap to the Android system prompt, which is what Chrome does, and it keeps the
+app's founding rule true: the app draws nothing over the page. A refusal is
+reported by the website itself, in the place the user is already looking.
 
 `ACCESS_FINE_LOCATION` and `ACCESS_COARSE_LOCATION` are declared together
 because that is what makes Android 12+ offer the user the precise / approximate
@@ -946,51 +955,53 @@ caller has to *name* to set a log level is re-exported from
 file with a call in it. A compile error, not a review comment, is what catches
 one.
 
-### Permission is asked once, on the first launch
+### Permission is asked on every launch, until it is granted
 
-`main()` starts the SDK before `runApp` and deliberately does **not** await it.
-`OneSignal.initialize` returns once the SDK has been configured locally — a
-couple of platform channel round trips — and the device registers with
-OneSignal's servers afterwards, so awaiting would delay the WebView for nothing.
-A failure is logged, not thrown: notifications are not what this app is, and a
-push SDK that cannot start must not stop lyaideu.com from loading.
-
-The prompt is chained onto that *same* future, so the first launch asks exactly
-once however long initialization took:
+`main()` starts the SDK and asks for permissions, neither awaited: holding
+`runApp` until the user has answered a system dialog would leave the app showing
+nothing at all, not even a frame, for as long as they take to read it.
 
 ```dart
 unawaited(_startNotifications());
-
-Future<void> _startNotifications() async {
-  try {
-    await OneSignalService.initialize();
-    await NotificationPermission.requestOnFirstLaunch();
-  } on Object catch (error) {
-    debugPrint('Push notifications could not be started: $error');
-  }
-}
+unawaited(AppPermissions.requestOnLaunch());
 ```
 
-`NotificationPermission` is what makes it *first launch* rather than *every
-launch*, and it is the piece of new logic with a test. Three rules, each of
-which exists because dropping it reintroduces a specific bug:
+This replaced a first-launch-only flag, which had a real failure mode behind it:
+a user who tapped "Don't allow" before they knew what the app was lost the
+feature permanently, with no way back short of clearing app data. Asking until
+the answer is yes is the right call for a question that may simply have been
+answered too early.
 
-**The flag is written after the prompt, never before.** If it were written first,
-a launch that died on a bad network would burn the one prompt this app ever
-shows without the user ever having seen it. Written afterwards, a failed launch
-leaves the flag unset and the next launch asks again — which is why the failure
-above logs instead of rethrowing, so the retry actually happens.
+`AppPermissions` is the only place either question is asked, so notifications
+and location cannot drift apart — which is exactly how they had drifted, with one
+behind a stored flag and the other asked on demand. One policy, one channel,
+one set of rules.
 
-**The SDK's own `canRequest` is checked as well.** The stored flag covers the
-app, but clearing app data takes it too, and Android still has the previous
-answer recorded. Asking again there would send a user who has already answered
-into system settings rather than showing them a question they have given. So
-when the SDK says the question is settled, the prompt is skipped and the flag is
-still written, so it is never re-checked.
+Three rules, each because dropping it reintroduces a specific bug:
 
-**Both checks are needed.** The flag alone re-asks after a reinstall; `canRequest`
-alone loses the retry, because it stays false on a first launch that never
-reached OneSignal — which is exactly the launch that most needs the prompt.
+**The two are asked one after another, never together.** Android cannot show two
+permission dialogs at once, and requesting them together produces a queue the
+user answers without ever seeing what the second was asking for. There is a test
+that fails if the second request starts while the first is still in flight.
+
+**A refusal is recorded, a failure is not.** These look alike and must not be
+treated alike. A `false` from the system is the user saying no, and the question
+*was* put to them. A throw means it never reached them. Recording a failure as
+an ask would let one transient native error mark the permission as asked, after
+which the next launch would read it as refused for good and never ask again —
+a permissions bug caused by a network blip.
+
+**It stops when Android stops.** `canAsk` is
+`shouldShowRequestPermissionRationale`, and it goes false permanently once the
+user declines for good; Android 11 and newer treat a second refusal as "don't
+ask again". Asking past that point would be a request the system silently refuses
+on every launch for ever, so the app stops and says so in the log instead. The
+only way back from there is the user, in system settings.
+
+That last rule is also why the stored record exists at all, because `canAsk` is
+false for a permission *nobody has asked about* too. The record is what tells
+the two apart; without it the very first prompt of the app's life would be
+suppressed as though it had already been refused.
 
 ### Android only
 
@@ -1155,10 +1166,7 @@ from the WebView, which are trusted as the callback, and the cold-start race),
 the back button policy (history first, ask on the root, close elsewhere, and what
 counts as the home page) and the close dialog including that dismissing it means
 No, the page geometry under a simulated keyboard, the WebView composition and
-chrome settings, the offline view, and the OneSignal permission gate — that the
-question goes out on the first launch, that no later launch asks again, that an
-already-answered question is not re-asked, and that a failed launch leaves the
-prompt unspent.
+chrome settings, and the offline view.
 
 `location_permission_test.dart` covers the origin policy, because that is where
 getting it wrong would actually hurt somebody: that the site's own origin is
@@ -1168,9 +1176,21 @@ Google frames lyaideu.com really embeds are refused, and that a foreign origin i
 refused *without even consulting the native side* — answering "it happens to be
 granted already" would be the wrong reason to refuse. It also pins that an
 existing grant does not put a second dialog in front of the user, that a refusal
-is not retained so the user can change their mind from settings, and that a
-missing plugin or a platform exception answers "no" rather than hanging the
-page's `getCurrentPosition` on a `Future` that never completes.
+is not retained so the user can change their mind from settings, and that the
+WebView's prompt is always answered — a failure here has to come back as a
+refusal, because a `Future` the plugin awaits that never completes leaves the
+website's `getCurrentPosition` hanging until its own timeout.
+
+`app_permissions_test.dart` covers the shared ask-on-launch policy for both
+permissions at once: that a granted permission is never asked for; that the first
+launch asks both, **one after another and never at the same time**; that each
+permission keeps its own record so one answer cannot suppress the other's
+question; that a refusal is asked again on every subsequent launch, until the
+user says yes; that it stops entirely once Android stops showing dialogs; that a
+permission *never* asked about is still asked, which is the trap
+`shouldShowRequestPermissionRationale` sets; that a failure to reach the system
+is recorded as neither a grant nor an ask; and that neither a broken channel nor
+a missing one can stop the app from starting.
 
 The live order feed is covered in two files. `order_notification_test.dart`
 checks what the app makes of the server's actual response — every status the

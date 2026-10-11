@@ -14,9 +14,9 @@ import io.flutter.plugin.common.MethodChannel
 /**
  * Hosts the LyaiDeu WebView wrapper.
  *
- * It also serves the two things `webview_flutter` leaves unanswered on the
- * Android WebView, both of which the website needs and both of which the plugin
- * answers "no" to by default:
+ * It also serves the three things `webview_flutter` and the push SDK leave
+ * unanswered on the Android WebView, all of which the website needs and all of
+ * which are answered "no" by default somewhere in the stack:
  *
  * * `<input type="file">` requests. Files are chosen through the Storage Access
  *   Framework, which grants read access to the picked document without any
@@ -25,6 +25,9 @@ import io.flutter.plugin.common.MethodChannel
  * * Geolocation. The WebView raises a prompt and waits for the host app to
  *   answer; this asks Android for the location permission and reports back. See
  *   `lib/src/web/location_permission.dart`.
+ * * The runtime permissions themselves — location and notifications — asked
+ *   through one channel so that both go through exactly the same policy. See
+ *   `lib/src/permissions/app_permissions.dart`.
  *
  * And it receives the Google sign-in callback as an App Link, which is the only
  * way the account chooser can be run by real Chrome — the browser that actually
@@ -40,11 +43,18 @@ class MainActivity : FlutterActivity() {
 
     private var pendingResult: MethodChannel.Result? = null
 
-    private var pendingLocationResult: MethodChannel.Result? = null
+    /** A runtime permission dialog this app opened and has not been answered for. */
+    private var pendingPermission: PendingPermission? = null
 
     private var googleSignInChannel: MethodChannel? = null
 
-    private var locationPermissionChannel: MethodChannel? = null
+    private var permissionsChannel: MethodChannel? = null
+
+    /** A permission request in flight: which permission, and who is waiting. */
+    private data class PendingPermission(
+        val target: String,
+        val result: MethodChannel.Result
+    )
 
     /**
      * A Google callback that arrived before Dart asked for it.
@@ -78,14 +88,15 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        locationPermissionChannel = MethodChannel(
+        permissionsChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
-            LOCATION_PERMISSION_CHANNEL
+            PERMISSIONS_CHANNEL
         ).also { channel ->
             channel.setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "isGranted" -> result.success(hasLocationPermission())
-                    "request" -> requestLocation(result)
+                    "isGranted" -> result.success(hasPermission(targetOf(call)))
+                    "canAsk" -> result.success(canAsk(targetOf(call)))
+                    "request" -> requestPermission(targetOf(call), result)
                     else -> result.notImplemented()
                 }
             }
@@ -155,15 +166,16 @@ class MainActivity : FlutterActivity() {
         // Dart is gone by now, so release a picker the user never returned from.
         pendingResult?.success(emptyList<String>())
         pendingResult = null
-        // Same for a location dialog the user never answered. Reporting "not
+        // Same for a permission dialog the user never answered. Reporting "not
         // granted" rather than leaving the call open is what keeps the website's
-        // getCurrentPosition from hanging until its own timeout.
-        pendingLocationResult?.success(false)
-        pendingLocationResult = null
+        // getCurrentPosition from hanging until its own timeout, and stops a Dart
+        // future from never completing.
+        pendingPermission?.result?.success(false)
+        pendingPermission = null
         googleSignInChannel?.setMethodCallHandler(null)
         googleSignInChannel = null
-        locationPermissionChannel?.setMethodCallHandler(null)
-        locationPermissionChannel = null
+        permissionsChannel?.setMethodCallHandler(null)
+        permissionsChannel = null
         super.onDestroy()
     }
 
@@ -251,49 +263,79 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Whether Android lets this app read a position right now.
+     * The Android permissions behind one of the app's named permissions.
      *
-     * Coarse counts. Android 12 and newer let the user answer "Approximate",
-     * which grants only `ACCESS_COARSE_LOCATION`, and an approximate fix still
-     * drops the user pin in the right neighbourhood — which is all the delivery
-     * map needs.
-     *
-     * `Context.checkSelfPermission` has been there since API 23 and the app
-     * supports API 24, so this needs no support library.
+     * A named permission maps to a group because the system decides at the level
+     * of the group: location is fine *or* coarse, and coarse alone is a real
+     * grant. Asking about the group rather than one member is what makes
+     * "Approximate" on Android 12+ count as a yes instead of looking like a no.
      */
-    private fun hasLocationPermission(): Boolean =
-        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED ||
-            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
+    private fun permissionsFor(target: String?): Array<String> = when (target) {
+        TARGET_LOCATION -> LOCATION_PERMISSIONS
+        TARGET_NOTIFICATIONS -> NOTIFICATION_PERMISSIONS
+        else -> emptyArray()
+    }
+
+    private fun targetOf(call: MethodCall): String? = call.argument("target")
+
+    private fun hasPermission(target: String?): Boolean =
+        permissionsFor(target).any {
+            checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+        }
 
     /**
-     * Asks for location and answers [result] with whether it was granted.
+     * Whether the system will still put a dialog in front of the user.
      *
-     * Fine and coarse are requested together on purpose. On Android 12+ that is
-     * what makes the system dialog offer the precise / approximate choice; on
-     * older versions coarse is implied by fine, so asking for both changes
-     * nothing.
+     * `shouldShowRequestPermissionRationale` is the only honest signal Android
+     * gives, and its meaning is the reason this is separate from [hasPermission]:
+     *
+     * * `true` — the user has already declined once and the system will ask
+     *   again. This is the case the app is built to keep asking in.
+     * * `false` — either it was never asked, **or** the user declined for good
+     *   and the system will now refuse silently forever.
+     *
+     * The two are indistinguishable from here, which is why the caller
+     * remembers whether it has ever asked. On its own this would suppress the
+     * very first prompt, because a permission nobody has asked about also
+     * reports `false`.
+     *
+     * `Context.checkSelfPermission` and this both work without a support
+     * library: the app supports API 24 and both are API 23.
      */
-    private fun requestLocation(result: MethodChannel.Result) {
-        // Already granted. Reporting it straight back is what keeps a second tap
-        // on the website's "Use my current location" button from putting a
-        // dialog in front of the user who has already answered it once.
-        if (hasLocationPermission()) {
+    private fun canAsk(target: String?): Boolean {
+        val permissions = permissionsFor(target)
+        if (permissions.isEmpty()) return false
+        if (hasPermission(target)) return false
+        return permissions.any { shouldShowRequestPermissionRationale(it) }
+    }
+
+    /**
+     * Asks for [target] and answers [result] with whether it is granted.
+     *
+     * Answers without a dialog when the answer is already known, which is what
+     * keeps a second launch from putting a system dialog in front of a user who
+     * has already given their answer.
+     */
+    private fun requestPermission(target: String?, result: MethodChannel.Result) {
+        val permissions = permissionsFor(target)
+        if (permissions.isEmpty()) {
+            result.success(false)
+            return
+        }
+        if (hasPermission(target)) {
             result.success(true)
             return
         }
-
-        if (pendingLocationResult != null) {
-            // A second request arrived before the first was answered. Answer no
-            // rather than dropping it: the WebView is blocked on the answer, and
-            // silence would leave the page waiting until its own timeout.
+        if (pendingPermission != null) {
+            // Two dialogs cannot be open at once, and stacking a second one on
+            // the first produces a queue the user cannot read. Answering no is
+            // better than a request that quietly never happens.
             result.success(false)
             return
         }
 
-        pendingLocationResult = result
-        requestPermissions(LOCATION_PERMISSIONS, LOCATION_PERMISSION_REQUEST_CODE)
+        pendingPermission = PendingPermission(target!!, result)
+        requestPermissions(permissions, PERMISSION_REQUEST_CODE)
     }
 
     override fun onRequestPermissionsResult(
@@ -302,26 +344,32 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != LOCATION_PERMISSION_REQUEST_CODE) return
+        if (requestCode != PERMISSION_REQUEST_CODE) return
 
-        val result = pendingLocationResult
-        pendingLocationResult = null
-        // Re-read rather than trusting the grantResults array: "don't ask
-        // again" and a dismissed dialog both come back empty, and a grant that
-        // was already held from an earlier version comes back empty too.
-        result?.success(hasLocationPermission())
+        val pending = pendingPermission
+        pendingPermission = null
+        // Re-read rather than trusting grantResults: a dismissed dialog and
+        // "don't ask again" both come back empty, and so does a grant that was
+        // already held from an earlier version.
+        if (pending != null) {
+            pending.result.success(hasPermission(pending.target))
+        }
     }
 
     private companion object {
         const val FILE_PICKER_CHANNEL = "com.lyaideu.app/file_picker"
         const val GOOGLE_SIGN_IN_CHANNEL = "com.lyaideu.app/google_sign_in"
-        const val LOCATION_PERMISSION_CHANNEL = "com.lyaideu.app/location_permission"
+        const val PERMISSIONS_CHANNEL = "com.lyaideu.app/permissions"
         const val PICK_FILES_REQUEST_CODE = 0x1A1D
-        const val LOCATION_PERMISSION_REQUEST_CODE = 0x10C5
+        const val PERMISSION_REQUEST_CODE = 0x10C5
+
+        const val TARGET_LOCATION = "location"
+        const val TARGET_NOTIFICATIONS = "notifications"
 
         val LOCATION_PERMISSIONS = arrayOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION
         )
+        val NOTIFICATION_PERMISSIONS = arrayOf(Manifest.permission.POST_NOTIFICATIONS)
     }
 }

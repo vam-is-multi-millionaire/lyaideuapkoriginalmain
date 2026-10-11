@@ -37,9 +37,10 @@ abstract final class OneSignalService {
   /// first frame is still being prepared rather than after the app is already
   /// on screen and usable.
   ///
-  /// Push permission is deliberately **not** requested here. The prompt belongs
-  /// to the first launch of the app rather than to the SDK starting, so it lives
-  /// in `NotificationPermission`, which runs once [initialize] has resolved.
+  /// Push permission is deliberately **not** requested here, and neither is the
+  /// prompt. Both live in `AppPermissions`, which owns one policy for
+  /// notifications and location alike — asking from two places is how the two
+  /// drifted apart in the first place.
   static Future<void> initialize({
     String appId = AppConfig.oneSignalAppId,
   }) async {
@@ -53,31 +54,6 @@ abstract final class OneSignalService {
     await OneSignal.initialize(appId);
     _isInitialized = true;
   }
-
-  /// Whether the operating system would still put a permission prompt in front
-  /// of the user if one were requested right now.
-  ///
-  /// `false` once the user has answered the question — allowed *or* denied — so
-  /// a caller that respects this can never raise a second prompt at somebody
-  /// who has already given their answer.
-  ///
-  /// On Android 12 and older notifications need no runtime permission and the
-  /// system shows nothing, but the SDK still reports the question as open, so
-  /// this is only ever a reason to *ask*, never a reason to assume the answer.
-  static Future<bool> canRequestPermission() =>
-      OneSignal.Notifications.canRequest();
-
-  /// Shows the system prompt for notification permission.
-  ///
-  /// The only place the app asks. Returns whether permission is held once the
-  /// prompt has been answered.
-  ///
-  /// `fallbackToSettings` is passed as `true`, so a user who has denied for
-  /// good is taken to the app's notification settings instead of being shown
-  /// a prompt Android will not display — which would otherwise leave them with
-  /// no way to say yes from inside the app at all.
-  static Future<bool> requestPermission() =>
-      OneSignal.Notifications.requestPermission(true);
 
   /// Associates this device with the account identified by [externalId].
   ///
