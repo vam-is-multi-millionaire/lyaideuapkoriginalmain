@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'src/app.dart';
+import 'src/notifications/notification_permission.dart';
 import 'src/notifications/one_signal_service.dart';
 
 void main() {
@@ -30,14 +31,27 @@ void main() {
   // and the device registers with OneSignal's own servers afterwards. Holding
   // `runApp` for it would delay the site by that much for no gain.
   //
+  // The permission prompt is chained onto the *same* future rather than started
+  // alongside it. Asking is a call into the SDK, so it has to happen after the
+  // SDK is up, and ordering it here means the first launch asks exactly once
+  // however long initialization took.
+  //
   // A failure is logged rather than thrown: notifications are not what this
   // app is, and a push SDK that cannot start must not stop the WebView from
-  // loading lyaideu.com.
-  unawaited(
-    OneSignalService.initialize().onError((Object error, StackTrace stack) {
-      debugPrint('OneSignal could not be initialized: $error');
-    }),
-  );
+  // loading lyaideu.com. It also leaves the "asked" flag unwritten, so the next
+  // launch asks again rather than the prompt being lost to a bad network.
+  unawaited(_startNotifications());
 
   runApp(const LyaideuApp());
+}
+
+/// Brings push notifications up, then asks for permission if this is the
+/// user's first launch.
+Future<void> _startNotifications() async {
+  try {
+    await OneSignalService.initialize();
+    await NotificationPermission.requestOnFirstLaunch();
+  } on Object catch (error) {
+    debugPrint('Push notifications could not be started: $error');
+  }
 }

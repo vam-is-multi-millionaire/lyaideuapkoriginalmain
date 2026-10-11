@@ -28,7 +28,7 @@ no bottom tabs, no progress bar and no other chrome of its own.
 | Offline / network errors | Full screen "No connection" view with a Retry button |
 | External links | `tel:`, `mailto:`, social and chat links open in the matching app; everything else stays in the WebView |
 | File / image upload | Native Storage Access Framework picker behind a `MethodChannel` |
-| Permissions | The app itself declares `INTERNET` only. OneSignal's AAR contributes the rest through manifest merge — `POST_NOTIFICATIONS`, `C2D_MESSAGE` / `c2dm.RECEIVE` for FCM, `WAKE_LOCK`, `VIBRATE`, `RECEIVE_BOOT_COMPLETED`, `ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE`, and the per-manufacturer badge permissions. None is requested at runtime except `POST_NOTIFICATIONS`, and that only from the dialog |
+| Permissions | The app itself declares `INTERNET` only. OneSignal's AAR contributes the rest through manifest merge — `POST_NOTIFICATIONS`, `C2D_MESSAGE` / `c2dm.RECEIVE` for FCM, `WAKE_LOCK`, `VIBRATE`, `RECEIVE_BOOT_COMPLETED`, `ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE`, and the per-manufacturer badge permissions. None is requested at runtime except `POST_NOTIFICATIONS`, and that only on the app's first launch |
 
 ## Project layout
 
@@ -41,9 +41,7 @@ lib/
     app_theme.dart                 brand colour and ThemeData
     notifications/
       one_signal_service.dart      the only file that touches the OneSignal SDK
-      push_subscription_verifier.dart
-                                   confirms registration, then asks for
-                                   permission
+      notification_permission.dart asks for permission, once, on first launch
     web/
       web_view_page.dart           the WebView screen, its state and the back
                                    button policy
@@ -688,16 +686,15 @@ API key, which this app never needs because it never sends anything itself.
 
 `lib/src/notifications/one_signal_service.dart` is the only file in the app
 that imports `onesignal_flutter`. Everything else — initialization, identity,
-tags, permission, logging level, the subscription observer — is reached
-through it.
+tags, permission, logging level — is reached through it.
 
-That is enforced by the imports rather than by convention: the two SDK types a
-caller has to *name* to register an observer are re-exported from
+That is enforced by the imports rather than by convention: the one SDK type a
+caller has to *name* to set a log level is re-exported from
 `one_signal_service.dart`, so a file that imports the SDK directly is always a
 file with a call in it. A compile error, not a review comment, is what catches
 one.
 
-### Permission is asked once, behind a dialog
+### Permission is asked once, on the first launch
 
 `main()` starts the SDK before `runApp` and deliberately does **not** await it.
 `OneSignal.initialize` returns once the SDK has been configured locally — a
@@ -706,42 +703,42 @@ OneSignal's servers afterwards, so awaiting would delay the WebView for nothing.
 A failure is logged, not thrown: notifications are not what this app is, and a
 push SDK that cannot start must not stop lyaideu.com from loading.
 
-Nothing asks for permission there, or anywhere else on launch.
-`PushSubscriptionVerifier` wraps the only screen, watches for a real push
-subscription, and when one arrives shows:
+The prompt is chained onto that *same* future, so the first launch asks exactly
+once however long initialization took:
 
-> **Your OneSignal SDK integration is complete!**
-> You can now send Push Notifications & In-App Messages through OneSignal. Tap
-> below to enable push notifications.
->
-> **Got it**
+```dart
+unawaited(_startNotifications());
 
-Tapping **Got it** is the only thing in the app that requests permission. That
-ordering is the point: a prompt during launch arrives before the user has seen
-what the app is, which is both why Android expects an app to earn the question
-first and why a prompt nobody has context for is one people tap through. The
-barrier is not dismissible for the same reason — a stray tap would otherwise
-let the user get past the dialog without ever being asked.
+Future<void> _startNotifications() async {
+  try {
+    await OneSignalService.initialize();
+    await NotificationPermission.requestOnFirstLaunch();
+  } on Object catch (error) {
+    debugPrint('Push notifications could not be started: $error');
+  }
+}
+```
 
-### Two details that are easy to get wrong
+`NotificationPermission` is what makes it *first launch* rather than *every
+launch*, and it is the piece of new logic with a test. Three rules, each of
+which exists because dropping it reintroduces a specific bug:
 
-**The observer has to be held.** OneSignal keeps a hard reference to every
-subscription observer, so a closure created in `initState` and then forgotten
-would keep the whole `State` — and the `BuildContext` captured with it — alive
-for the life of the process. `_observer` holds it and `dispose` hands the
-identical function back; the SDK matches observers by reference, so a fresh
-closure would leave the old one registered.
+**The flag is written after the prompt, never before.** If it were written first,
+a launch that died on a bad network would burn the one prompt this app ever
+shows without the user ever having seen it. Written afterwards, a failed launch
+leaves the flag unset and the next launch asks again — which is why the failure
+above logs instead of rethrowing, so the retry actually happens.
 
-**The id has to be read immediately as well as watched.** Registration
-completes inside `initialize`, in `main`, so on a working integration the
-subscription id is often already real before any widget is built. Reacting
-only to the change event would miss it, and the dialog would never appear on
-exactly the runs where the integration is working best.
+**The SDK's own `canRequest` is checked as well.** The stored flag covers the
+app, but clearing app data takes it too, and Android still has the previous
+answer recorded. Asking again there would send a user who has already answered
+into system settings rather than showing them a question they have given. So
+when the SDK says the question is settled, the prompt is skipped and the flag is
+still written, so it is never re-checked.
 
-And the id has to be *really* an id: the SDK hands out a `local-` prefixed
-placeholder before the device has reached OneSignal's servers, and that is not a
-registration. `OneSignalService.isRegistered` is what draws the line, and it is
-the one piece of new logic with a test.
+**Both checks are needed.** The flag alone re-asks after a reinstall; `canRequest`
+alone loses the retry, because it stays false on a first launch that never
+reached OneSignal — which is exactly the launch that most needs the prompt.
 
 ### Android only
 
@@ -768,12 +765,16 @@ an icon keeps using it.
 flutter run                        # debug build, verbose OneSignal logging
 ```
 
-The dialog appearing at all *is* the check — it only appears once the device has
-a server-assigned subscription, which means the SDK is initialized, the app id
-matches the dashboard and the device has reached OneSignal. Rebuild and
-relaunch to check again; **do not** clear app data or reinstall, because that
-mints a new push token and leaves the old subscription orphaned in the
-dashboard as a duplicate.
+The system prompt appearing on the first launch *is* the check — it only appears
+once the SDK has initialized, so seeing it means the app id matches the
+dashboard and the device has reached OneSignal.
+
+Because the prompt is shown **once per install**, a second `flutter run` will
+not show it again. That is the intended behaviour, not a failure. To see it
+again, clear app data from Android Settings → Apps → LyaiDeu → Storage, or
+reinstall — but note that doing so mints a new push token and leaves the old
+subscription orphaned in the dashboard as a duplicate, so **do not** do it on a
+build whose registrations you care about.
 
 ## Branding
 
@@ -887,5 +888,7 @@ from the WebView, which are trusted as the callback, and the cold-start race),
 the back button policy (history first, ask on the root, close elsewhere, and what
 counts as the home page) and the close dialog including that dismissing it means
 No, the page geometry under a simulated keyboard, the WebView composition and
-chrome settings, the offline view, and the OneSignal registration check that
-separates a real subscription id from the SDK's `local-` placeholder.
+chrome settings, the offline view, and the OneSignal permission gate — that the
+question goes out on the first launch, that no later launch asks again, that an
+already-answered question is not re-asked, and that a failed launch leaves the
+prompt unspent.

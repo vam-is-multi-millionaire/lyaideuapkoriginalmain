@@ -3,15 +3,15 @@ import 'package:onesignal_flutter/onesignal_flutter.dart';
 
 import '../app_config.dart';
 
-/// Re-exported so that callers can type an observer without importing the SDK.
+/// Re-exported so that callers can type an SDK argument without importing the
+/// SDK itself.
 ///
 /// The point of this wrapper is that `onesignal_flutter` is a dependency of
 /// this file and nothing else. Anything needed to *name* an SDK type is
 /// re-exported from here, so that a file which imports the SDK directly is
 /// always a file with a call in it, and a compile error — not a review comment
 /// — is what catches one.
-export 'package:onesignal_flutter/onesignal_flutter.dart'
-    show OnPushSubscriptionChangeObserver, OSPushSubscriptionChangedState;
+export 'package:onesignal_flutter/onesignal_flutter.dart' show OSLogLevel;
 
 /// Every interaction with the OneSignal SDK goes through here.
 ///
@@ -37,13 +37,9 @@ abstract final class OneSignalService {
   /// first frame is still being prepared rather than after the app is already
   /// on screen and usable.
   ///
-  /// Push permission is deliberately **not** requested here. Asking during
-  /// launch is the worst possible moment to interrupt somebody: it arrives
-  /// before they have seen what the app is, which is both the reason Android
-  /// expects an app to earn the question first and the reason a prompt nobody
-  /// has context for is one people tap through. The permission request lives
-  /// behind the "Got it" button of the integration dialog instead — see
-  /// `PushSubscriptionVerifier`.
+  /// Push permission is deliberately **not** requested here. The prompt belongs
+  /// to the first launch of the app rather than to the SDK starting, so it lives
+  /// in `NotificationPermission`, which runs once [initialize] has resolved.
   static Future<void> initialize({
     String appId = AppConfig.oneSignalAppId,
   }) async {
@@ -57,6 +53,19 @@ abstract final class OneSignalService {
     await OneSignal.initialize(appId);
     _isInitialized = true;
   }
+
+  /// Whether the operating system would still put a permission prompt in front
+  /// of the user if one were requested right now.
+  ///
+  /// `false` once the user has answered the question — allowed *or* denied — so
+  /// a caller that respects this can never raise a second prompt at somebody
+  /// who has already given their answer.
+  ///
+  /// On Android 12 and older notifications need no runtime permission and the
+  /// system shows nothing, but the SDK still reports the question as open, so
+  /// this is only ever a reason to *ask*, never a reason to assume the answer.
+  static Future<bool> canRequestPermission() =>
+      OneSignal.Notifications.canRequest();
 
   /// Shows the system prompt for notification permission.
   ///
@@ -100,43 +109,7 @@ abstract final class OneSignalService {
   /// Removes the tag [key] from the current user.
   static Future<void> removeTag(String key) => OneSignal.User.removeTag(key);
 
-  /// Whether the device already holds a real, server-assigned subscription.
-  ///
-  /// The distinction matters: during initialization the SDK hands out a
-  /// `local-` prefixed placeholder, and that is *not* a registration. The
-  /// device has one real subscription only once OneSignal's servers have
-  /// answered with an id of their own, so an id is only a registration if it
-  /// is present and is not that placeholder.
-  static bool isRegistered(String? subscriptionId) =>
-      subscriptionId != null &&
-      subscriptionId.isNotEmpty &&
-      !subscriptionId.startsWith(_localSubscriptionPrefix);
-
-  /// The push subscription id currently held by the SDK, or `null` if the
-  /// device has not registered yet.
-  ///
-  /// Read only after [initialize], which is when the SDK populates it.
-  static String? get subscriptionId => OneSignal.User.pushSubscription.id;
-
-  /// Watches for the device's push subscription being created or replaced.
-  ///
-  /// [observer] must be kept alive by the caller — see
-  /// `PushSubscriptionVerifier` — and the same function has to be handed back
-  /// to [removeSubscriptionObserver], which is how it is told apart.
-  static void addSubscriptionObserver(
-    OnPushSubscriptionChangeObserver observer,
-  ) => OneSignal.User.pushSubscription.addObserver(observer);
-
-  /// Stops calling an observer passed to [addSubscriptionObserver].
-  static void removeSubscriptionObserver(
-    OnPushSubscriptionChangeObserver observer,
-  ) => OneSignal.User.pushSubscription.removeObserver(observer);
-
   /// How much the SDK writes to logcat.
   static Future<void> setLogLevel(OSLogLevel level) =>
       OneSignal.Debug.setLogLevel(level);
-
-  /// The prefix OneSignal puts on the subscription id it invents locally,
-  /// before the device has registered with its servers.
-  static const String _localSubscriptionPrefix = 'local-';
 }

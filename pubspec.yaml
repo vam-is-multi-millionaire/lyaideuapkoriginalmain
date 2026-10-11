@@ -24,12 +24,18 @@ dependencies:
   # the same way. Android only: OneSignal registers with FCM itself, so this
   # needs no google-services.json and no Google Services Gradle plugin.
   onesignal_flutter: 5.5.2
+  # Remembers that the user has already been asked for notification
+  # permission, so the prompt is shown on the first launch and never again.
+  shared_preferences: ^2.5.6
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
 
   flutter_lints: ^6.0.0
+  # In-memory implementation of the preference store, so the "asked" flag can
+  # be driven from a test without a device.
+  shared_preferences_platform_interface: ^2.4.2
   # Regenerates the launcher icons from tool/branding/. Run:
   #   dart run flutter_launcher_icons
   flutter_launcher_icons: ^0.14.4
