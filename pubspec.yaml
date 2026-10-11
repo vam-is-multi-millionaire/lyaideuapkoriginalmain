@@ -23,9 +23,26 @@ dependencies:
   # channel) because the native iOS and Android SDKs underneath it are pinned
   # the same way. Android only: OneSignal registers with FCM itself, so this
   # needs no google-services.json and no Google Services Gradle plugin.
+  #
+  # Note that lyaideu.com never calls the OneSignal API, so nothing sends a
+  # push today. The notifications a customer actually receives come from the
+  # website's own notifications table, polled with `http` below. See the
+  # "Notifications" section of README.md.
   onesignal_flutter: 5.5.2
+  # Posts the ongoing order notification in the system shade. This one does the
+  # work: it is what makes the notification undismissable while a delivery is
+  # in flight (`ongoing: true`, which Android refuses to let a swipe remove).
+  # Needs core library desugaring, enabled in android/app/build.gradle.kts.
+  flutter_local_notifications: ^22.3.1
+  # Reads https://lyaideu.com/api/notifications.php — the same endpoint the
+  # website's own bell polls — authenticating with the WebView's session
+  # cookies, so the app and the site show a customer the same rows from one
+  # table.
+  http: ^1.6.0
   # Remembers that the user has already been asked for notification
   # permission, so the prompt is shown on the first launch and never again.
+  # Also remembers which notifications have already been announced, so a
+  # restart does not re-alert on them.
   shared_preferences: ^2.5.6
 
 dev_dependencies:

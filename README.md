@@ -42,6 +42,14 @@ lib/
     notifications/
       one_signal_service.dart      the only file that touches the OneSignal SDK
       notification_permission.dart asks for permission, once, on first launch
+      order_notification.dart      a feed row, and the order stage it names
+      notification_api.dart        the website's feed, read with the WebView's
+                                   session cookies
+      local_notifications.dart     the ongoing, undismissable system notification
+      notification_center.dart     polling, the "cannot be cleared" lock, alerting
+      widgets/
+        live_order_banner.dart     the sticky order banner
+        notification_sheet.dart    the full notification feed
     web/
       web_view_page.dart           the WebView screen, its state and the back
                                    button policy
@@ -676,11 +684,162 @@ body zeroes `viewInsets.bottom` and hides the problem completely.
 
 ## Notifications
 
+There are **two** notification systems in this app, and they do different jobs.
+The one described first is the older one; the second is what actually tells a
+customer their order moved.
+
+| | What it is | What delivers it |
+|---|---|---|
+| **Push (below)** | OneSignal SDK, wired and ready | Nothing yet — lyaideu.com never calls the OneSignal API |
+| **Live order feed** | The website's own `notifications` table | The app, polling it every 5 seconds |
+
+### Live order notifications
+
+These are the ones a customer actually experiences. They behave exactly like the
+bell on lyaideu.com, because they read the same rows from the same table.
+
+#### The website is the source, not a copy of it
+
+`js/notify.js` on lyaideu.com already writes nothing and reads everything: the
+site's PHP inserts a row into `notifications` on every order step, and the site's
+own JavaScript polls `api/notifications.php` for them. The app polls that same
+endpoint instead of maintaining its own copy, so there is no second source of
+truth to drift and no message to word twice.
+
+The app signs in on lyaideu.com inside a WebView and never sees a password or a
+token, so `NotificationApi` reads the feed with the **WebView's own cookie jar** —
+the same `PHPSESSID` the site's PHP session is keyed on. That is why signing in
+on the website signs the app in, signing out signs it out, and no server-side
+change was needed to authenticate. The cookies are re-read on every poll rather
+than cached, because the jar changes underneath the app: the Google callback sets
+it mid-session, and the site's own "stay logged in" cookie can restore or clear
+it.
+
+Polling starts on the WebView's first page load rather than at launch, because
+until the site has been visited the jar holds no session and every poll would
+come back empty.
+
+#### Uploading this change to lyaideu.com is required
+
+The app needs to know whether an order is still in flight, and the feed did not
+say so. `api/notifications.php` has been changed to add **one additive field**:
+
+```json
+{ "id": 91, "order_id": 128, "message": "...", "link": "orders?id=128",
+  "is_read": 0, "created_ts": 1767225600,
+  "order_status": "Out for delivery" }
+```
+
+It is fetched in a **separate query** rather than joined onto the feed query, so:
+
+* the feed query the website's own `notify.js` runs is byte for byte unchanged;
+* a missing or renamed `orders` table cannot take the feed down — that block
+  catches its own failure and reports an empty status;
+* `notify.js` ignores any key it does not know, so the bell on the website
+  behaves exactly as before.
+
+**Upload that file to lyaideu.com before shipping the app.** Until you do, every
+order reads as "status unknown", which the app deliberately treats as *not* live —
+it will never lock a banner to the screen over a value it did not receive. The
+app falls back to a plain dismissable bell and logs one line to logcat saying so:
+
+```
+Notification feed carries no order_status. Live order tracking and the
+undismissable notification are inactive until the updated
+api/notifications.php is uploaded to lyaideu.com.
+```
+
+#### "The user cannot clear it until it is delivered"
+
+This is the whole point of reading `order_status` instead of guessing from the
+message text. While the server reports any order in flight — `Pending`,
+`Accepted`, `Preparing`, `Ready for pickup` or `Out for delivery` — the app:
+
+* keeps an **ongoing** system notification posted with `ongoing: true`, which
+  Android refuses to let a swipe remove;
+* rewrites that same notification on every step rather than stacking a new one,
+  so the shade shows one truthful line instead of seven stale ones;
+* offers **no "Mark all read"** — the request is refused in the app and the
+  server is never even asked, so nothing can be cleared out from under it.
+
+The moment the server reports `Delivered` or `Cancelled`, the lock releases
+itself: the ongoing notification is cancelled and the button comes back. An
+undismissable notification is only acceptable if its removal is automatic and
+truthful.
+
+Guards on that rule, each because its absence produces a specific wrong answer:
+
+* **Unknown is not live.** A missing or unrecognised status must never be read
+  as "still going", or an older server would pin a banner to the screen forever.
+* **A failed poll is not an empty feed.** A dropped connection returns `null`
+  and changes nothing. If it returned an empty feed, a tunnel would look
+  identical to "your order is over" and would wipe a live delivery off screen.
+* **A day of silence is not a live order.** An order with no row for 24 hours is
+  abandoned, and holding the feed open for it helps nobody. Every real step
+  writes a row and resets the window, so a slow delivery is never cut off — only
+  silence is. The window is measured from the **newest** live row, so a quiet
+  second order cannot release the lock on a moving one.
+* **Multiple orders are tracked separately**, deduped by order id.
+
+#### What the user sees
+
+* A **sticky banner** under the status bar: bell with an unread badge, the order
+  id, its stage, and a five-step progress strip. No close button.
+* Tapping it opens that order in the WebView; tapping the bell opens the **feed
+  sheet**, the same list the website shows, whose footer states the reason it
+  cannot be cleared rather than showing a disabled button.
+* With no live order but something unread, the banner becomes a compact chip and
+  can be cleared normally.
+
+The banner is drawn **over** the WebView, not above it. A row there would resize
+the WebView, reflow the document and move every `position: fixed` rule on the
+site — `.bottom-nav` included — out from under the user's thumb. Overlaying
+leaves the page geometry exactly as a mobile browser gives it.
+
+#### What it does not do
+
+This is a poll, not a push. It runs while the app's process lives, and it cannot
+post a notification to a phone whose app has been force-stopped or whose OS has
+killed the process in the background. Making that work would mean a server-side
+OneSignal call inside `lyaideu_notify()` — a real change to lyaideu.com, and one
+that would have to be reconciled with this feed rather than replace it. Until
+then the app polls on launch and again the instant it is resumed from the
+background, and the website's own bell remains the always-on path.
+
+#### Files
+
+```
+lib/src/notifications/
+  order_notification.dart       a row, and OrderStage (Pending → Delivered)
+  notification_api.dart         the feed over HTTP, with the WebView's cookies
+  local_notifications.dart      flutter_local_notifications; the ongoing post
+  notification_center.dart      polling, the lock, and when to alert
+  widgets/
+    live_order_banner.dart      the sticky banner
+    notification_sheet.dart     the full feed
+```
+
+`NotificationCenter` takes its feed reader, its mark-as-read writers and its
+`LocalNotificationPresenter` as constructor arguments. That is what lets the
+whole lock — the part that matters — be tested with no WebView, no cookie jar, no
+server and no Android. See `notification_center_test.dart`.
+
+---
+
+## Push notifications (OneSignal)
+
 Push notifications go through [OneSignal](https://onesignal.com/), pinned to
 `onesignal_flutter` **5.5.2** — the Flutter SDK's stable channel. The App ID
 lives in `AppConfig.oneSignalAppId`; it is not a secret, because it ships
 inside the binary and the only credential that stays out of the app is the REST
 API key, which this app never needs because it never sends anything itself.
+
+**Nothing sends a push today.** lyaideu.com contains no reference to the
+OneSignal API, so the SDK registers the device and then has nothing to deliver.
+What the user actually receives is the live order feed above, which is driven by
+the website's database rather than by a push server. This section is kept
+because the integration is real and correct, and because turning it on is a
+server-side change rather than an app-side one.
 
 ### One file owns the SDK
 
@@ -874,6 +1033,16 @@ message that already names an icon will keep using it.
   iOS folder is still an untouched template, so the Notification Service
   Extension, its App Group and push entitlements are not set up — see
   [Notifications](#notifications).
+* **Live order notifications stop when the app does.** They are a poll of the
+  website's feed, not a push, so a phone whose app has been force-stopped gets
+  nothing until the app is opened again. Closing that gap means a server-side
+  OneSignal call in lyaideu.com's `lyaideu_notify()` — see
+  [Live order notifications](#live-order-notifications).
+* **`api/notifications.php` on lyaideu.com must be updated before the app is
+  shipped.** Until it is, the app still shows a dismissable bell, but the
+  undismissable live notification and the "cannot clear until delivered" lock
+  stay inactive. See
+  [Live order notifications](#live-order-notifications).
 
 ## Tests
 
@@ -892,3 +1061,20 @@ chrome settings, the offline view, and the OneSignal permission gate — that th
 question goes out on the first launch, that no later launch asks again, that an
 already-answered question is not re-asked, and that a failed launch leaves the
 prompt unspent.
+
+The live order feed is covered in two files. `order_notification_test.dart`
+checks what the app makes of the server's actual response — every status the
+`orders` table uses, PDO handing back `"0"` for `is_read`, a status this build
+has never heard of, an older server that reports no status at all, and one
+unusable row not costing the user the rest of the feed.
+
+`notification_center_test.dart` covers the lock, because that is the behaviour
+worth protecting: that a live order cannot be cleared and the server is never
+even asked; that it releases itself the moment the order is delivered; that the
+ongoing notification is rewritten rather than stacked, and is not re-alerted by a
+poll that changed nothing; that a failed poll cannot be mistaken for a finished
+delivery; that a day of silence is not a live order; and that a quiet second
+order cannot release the lock on a moving one. `live_order_banner_test.dart`
+then checks the same rules from the outside — that there is no close button on
+the banner while an order is moving, and that the sheet states the reason it
+cannot be cleared instead of showing a dead button.

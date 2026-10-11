@@ -26,6 +26,12 @@ android {
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        // flutter_local_notifications uses java.time and java.util.function on
+        // the notification code paths. Those are API 26 and API 24 APIs, and
+        // this app supports API 24, so they have to be desugared down. Without
+        // this the app builds and then throws NoClassDefFoundError the first
+        // time a notification is posted.
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -71,4 +77,11 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // The desugared java.time and java.util.function the notification plugin
+    // needs. The version is pinned to the one the plugin itself compiles
+    // against, so the two halves cannot disagree.
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

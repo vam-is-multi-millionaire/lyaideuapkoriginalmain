@@ -7,6 +7,8 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../app_config.dart';
 import '../app_theme.dart';
+import '../notifications/notification_center.dart';
+import '../notifications/widgets/live_order_banner.dart';
 import 'file_picker.dart';
 import 'google_sign_in.dart';
 import 'link_policy.dart';
@@ -33,8 +35,24 @@ enum BackAction {
 ///
 /// The app deliberately draws no chrome of its own: the website is already
 /// responsive and owns the entire screen.
+///
+/// The one exception is [LiveOrderBanner], and it is the exception the product
+/// asks for rather than a lapse of that rule: a customer waiting on a delivery
+/// needs to know it moved without finding a tab. It is drawn *over* the page
+/// rather than above it, so the WebView's box and the site's layout never
+/// change — see [LiveOrderBanner] for why that distinction is load bearing here.
 class WebViewPage extends StatefulWidget {
-  const WebViewPage({super.key});
+  const WebViewPage({
+    super.key,
+    required this.notificationCenter,
+    required this.onOpenFeed,
+  });
+
+  /// The live order feed, owned by the app so that it outlives this route.
+  final NotificationCenter notificationCenter;
+
+  /// Opens the full notification list.
+  final VoidCallback onOpenFeed;
 
   /// Window insets the WebView must not report to the page.
   ///
@@ -460,6 +478,14 @@ class _WebViewPageState extends State<WebViewPage> {
   /// it, so the user never sees the wrong page and then a replacement.
   Future<void> _start() async {
     await _applyPlatformFeatures();
+    // Let the feed drive this WebView before the first page loads, so a tap on
+    // a system notification that cold started the app has somewhere to go.
+    // `open` holds the request until this call attaches, so ordering this
+    // first is what makes that path work rather than dropping the navigation.
+    widget.notificationCenter.attachOpenHandler((url) {
+      if (!mounted) return;
+      unawaited(_controller.loadRequest(url));
+    });
     final callback = await GoogleSignIn.attach(_completeGoogleSignIn);
     await _controller.loadRequest(
       Uri.parse(callback ?? AppConfig.homeUrl),
@@ -526,6 +552,12 @@ class _WebViewPageState extends State<WebViewPage> {
   /// touch, and both scripts are idempotent, so re-running them for every
   /// navigation — including the ones the site makes to itself — costs nothing.
   Future<void> _handlePageFinished(String url) async {
+    // Polling starts here rather than in `initState` because the feed is read
+    // with the WebView's cookie jar, and that jar holds no session until the
+    // site has been visited at least once. Starting earlier would mean every
+    // poll from launch until sign in came back empty.
+    unawaited(widget.notificationCenter.start());
+
     try {
       await Future.wait(<Future<void>>[
         _controller.runJavaScript(_lockTextSelection),
@@ -696,6 +728,24 @@ class _WebViewPageState extends State<WebViewPage> {
             Padding(padding: pageInsets, child: _page),
             if (_isUnavailable)
               Positioned.fill(child: UnavailableView(onRetry: _retry)),
+            // Above the page and below the offline view, and inside the page
+            // insets so it sits under the status bar rather than under it.
+            //
+            // `Positioned`, not a sibling of the `Padding` above: a row here
+            // would resize the WebView and reflow the site, moving every
+            // `position: fixed` rule on it. See [LiveOrderBannerHost].
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: Padding(
+                padding: pageInsets,
+                child: LiveOrderBannerHost(
+                  center: widget.notificationCenter,
+                  onOpenFeed: widget.onOpenFeed,
+                ),
+              ),
+            ),
           ],
         ),
       ),

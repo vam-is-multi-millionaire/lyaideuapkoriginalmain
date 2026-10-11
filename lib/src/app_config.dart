@@ -4,7 +4,20 @@ abstract final class AppConfig {
   static const String homeUrl = 'https://lyaideu.com/';
 
   /// App name shown in the launcher and the task switcher.
-  static const String appName = 'Lyaideu';
+  static const String appName = 'LyaiDeu';
+
+  /// The notification feed the website's own bell reads, polled by the app.
+  ///
+  /// The same `api/notifications.php` that `js/notify.js` calls on the site, so
+  /// the app shows a customer exactly the rows their browser would, from the
+  /// one table, with nothing to keep in step.
+  ///
+  /// It carries no `role` parameter, which is what the website uses to pick
+  /// between the several session cookies a browser may hold. The app only ever
+  /// signs in as a customer, so the default customer session is the right one.
+  static final Uri notificationsUrl = Uri.parse(
+    '${homeUrl}api/notifications.php',
+  );
 
   /// OneSignal application id, from the OneSignal dashboard.
   ///
