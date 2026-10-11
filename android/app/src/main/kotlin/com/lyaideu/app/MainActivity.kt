@@ -1,7 +1,9 @@
 package com.lyaideu.app
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
@@ -12,11 +14,17 @@ import io.flutter.plugin.common.MethodChannel
 /**
  * Hosts the LyaiDeu WebView wrapper.
  *
- * It also serves the `<input type="file">` requests raised by the website,
- * because `webview_flutter` leaves those unhandled by default. Files are chosen
- * through the Storage Access Framework, which grants read access to the picked
- * document without any storage permission and hands back `content://` URIs the
- * WebView can read directly.
+ * It also serves the two things `webview_flutter` leaves unanswered on the
+ * Android WebView, both of which the website needs and both of which the plugin
+ * answers "no" to by default:
+ *
+ * * `<input type="file">` requests. Files are chosen through the Storage Access
+ *   Framework, which grants read access to the picked document without any
+ *   storage permission and hands back `content://` URIs the WebView can read
+ *   directly.
+ * * Geolocation. The WebView raises a prompt and waits for the host app to
+ *   answer; this asks Android for the location permission and reports back. See
+ *   `lib/src/web/location_permission.dart`.
  *
  * And it receives the Google sign-in callback as an App Link, which is the only
  * way the account chooser can be run by real Chrome — the browser that actually
@@ -32,7 +40,11 @@ class MainActivity : FlutterActivity() {
 
     private var pendingResult: MethodChannel.Result? = null
 
+    private var pendingLocationResult: MethodChannel.Result? = null
+
     private var googleSignInChannel: MethodChannel? = null
+
+    private var locationPermissionChannel: MethodChannel? = null
 
     /**
      * A Google callback that arrived before Dart asked for it.
@@ -61,6 +73,19 @@ class MainActivity : FlutterActivity() {
                         pendingGoogleCallback = null
                         result.success(pending)
                     }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
+        locationPermissionChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            LOCATION_PERMISSION_CHANNEL
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "isGranted" -> result.success(hasLocationPermission())
+                    "request" -> requestLocation(result)
                     else -> result.notImplemented()
                 }
             }
@@ -130,8 +155,15 @@ class MainActivity : FlutterActivity() {
         // Dart is gone by now, so release a picker the user never returned from.
         pendingResult?.success(emptyList<String>())
         pendingResult = null
+        // Same for a location dialog the user never answered. Reporting "not
+        // granted" rather than leaving the call open is what keeps the website's
+        // getCurrentPosition from hanging until its own timeout.
+        pendingLocationResult?.success(false)
+        pendingLocationResult = null
         googleSignInChannel?.setMethodCallHandler(null)
         googleSignInChannel = null
+        locationPermissionChannel?.setMethodCallHandler(null)
+        locationPermissionChannel = null
         super.onDestroy()
     }
 
@@ -218,9 +250,78 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /**
+     * Whether Android lets this app read a position right now.
+     *
+     * Coarse counts. Android 12 and newer let the user answer "Approximate",
+     * which grants only `ACCESS_COARSE_LOCATION`, and an approximate fix still
+     * drops the user pin in the right neighbourhood — which is all the delivery
+     * map needs.
+     *
+     * `Context.checkSelfPermission` has been there since API 23 and the app
+     * supports API 24, so this needs no support library.
+     */
+    private fun hasLocationPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Asks for location and answers [result] with whether it was granted.
+     *
+     * Fine and coarse are requested together on purpose. On Android 12+ that is
+     * what makes the system dialog offer the precise / approximate choice; on
+     * older versions coarse is implied by fine, so asking for both changes
+     * nothing.
+     */
+    private fun requestLocation(result: MethodChannel.Result) {
+        // Already granted. Reporting it straight back is what keeps a second tap
+        // on the website's "Use my current location" button from putting a
+        // dialog in front of the user who has already answered it once.
+        if (hasLocationPermission()) {
+            result.success(true)
+            return
+        }
+
+        if (pendingLocationResult != null) {
+            // A second request arrived before the first was answered. Answer no
+            // rather than dropping it: the WebView is blocked on the answer, and
+            // silence would leave the page waiting until its own timeout.
+            result.success(false)
+            return
+        }
+
+        pendingLocationResult = result
+        requestPermissions(LOCATION_PERMISSIONS, LOCATION_PERMISSION_REQUEST_CODE)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != LOCATION_PERMISSION_REQUEST_CODE) return
+
+        val result = pendingLocationResult
+        pendingLocationResult = null
+        // Re-read rather than trusting the grantResults array: "don't ask
+        // again" and a dismissed dialog both come back empty, and a grant that
+        // was already held from an earlier version comes back empty too.
+        result?.success(hasLocationPermission())
+    }
+
     private companion object {
         const val FILE_PICKER_CHANNEL = "com.lyaideu.app/file_picker"
         const val GOOGLE_SIGN_IN_CHANNEL = "com.lyaideu.app/google_sign_in"
+        const val LOCATION_PERMISSION_CHANNEL = "com.lyaideu.app/location_permission"
         const val PICK_FILES_REQUEST_CODE = 0x1A1D
+        const val LOCATION_PERMISSION_REQUEST_CODE = 0x10C5
+
+        val LOCATION_PERMISSIONS = arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        )
     }
 }

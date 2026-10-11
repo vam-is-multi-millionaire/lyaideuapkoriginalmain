@@ -53,13 +53,15 @@ lib/
       link_policy.dart             in-app vs. external navigation rules
       google_sign_in.dart          Google sign-in hand-off, in both directions
       file_picker.dart             MethodChannel client for uploads
+      location_permission.dart     who may be given a position, and who may not
       widgets/
         unavailable_view.dart      offline screen with Retry
         close_confirm_dialog.dart  No / Yes before closing from the home page
 android/app/src/main/
   kotlin/com/lyaideu/app/
-    MainActivity.kt                hosts the WebView, the file picker and the
-                                   Google callback App Link
+    MainActivity.kt                hosts the WebView, the file picker, the
+                                   location permission request and the Google
+                                   callback App Link
 tool/assetlinks/                   assetlinks.json to publish for the App Link
 tool/branding/                     the official logo, the generator script and
                                    the icon masters it produces
@@ -324,6 +326,86 @@ of what "no PHP changes" means here.
   any installed app is free to send, and the only thing done with one that passes
   is load it inside the app's WebView, so `GoogleSignIn.isCallback` matches
   `https` + the app's own host + that one path and nothing else.
+
+## Location
+
+lyaiDeu asks for a position on the checkout map, the profile address form and
+phone-number sign-up — all three behind a button the user has just tapped. In a
+browser that works. In this app it silently did not, and this section is about
+why, and about the two rules that decide who ends up with a position.
+
+### Why it was failing
+
+`navigator.geolocation` does not reach the GPS on its own. The WebView raises
+`WebChromeClient.onGeolocationPermissionsShowPrompt` and waits for the host app
+to answer it. `webview_flutter_android` installs an **automatic denial** when
+nothing has:
+
+```dart
+} else {
+  // default don't allow
+  return callback.invoke(origin, false, false);
+}
+```
+
+No dialog, no error, no position. Which is why the website's own button ended on
+*"Could not get your location. Check the browser permission and try again"* — a
+permission that does not exist in a wrapper app.
+
+So `WebViewPage._applyPlatformFeatures` installs a handler:
+
+```dart
+await platform.setGeolocationPermissionsPromptCallbacks(
+  onShowPrompt: LocationPermissions.respondTo,
+);
+```
+
+`setGeolocationEnabled` is deliberately left alone: it already defaults to
+`true`, and the prompt callback is the decision that actually matters.
+
+### Only the site itself is ever given a position
+
+This is the part with real weight. The WebView renders third-party frames —
+the eSewa and Khalti payment forms, the Google map — and they live in the same
+origin-aware world as the page. A checkout that handed a customer's location to
+the payment provider would be a serious disclosure, and it would be **this app's**
+fault rather than the site's, because the app is the one holding the permission.
+
+`LocationPermissions.isOwnSite` matches on the exact origin — `https` plus the
+app's own host — and denies everything else. It is tested against the frames the
+site really embeds, and against the near-misses that are easy to get wrong:
+`https://evil-lyaideu.com`, `https://lyaideu.com.evil.com`,
+`https://lyaideu.computer`. None of them inherit the site's trust, because an
+attacker who controls one of them can serve any script they like into the
+WebView.
+
+The embedded Google map needs none of this: the site passes it coordinates.
+
+### When the question is asked
+
+Only when the website asks, which is only after the user has tapped a button
+that says they want their location. **Nothing is requested at launch.** The site
+used to show a first-visit location banner and removed it — *"it interrupted the
+landing page on every new visit"* — and asking again at the app level would
+reintroduce that interruption somewhere the user cannot see it coming.
+
+No dialog of the app's own is drawn either. The user goes from tapping the
+website's button straight to the Android system prompt, which is what Chrome
+does, and it keeps the app's founding rule true: the app draws nothing over the
+page. A refusal is reported by the website itself, in the place the user is
+already looking.
+
+`ACCESS_FINE_LOCATION` and `ACCESS_COARSE_LOCATION` are declared together
+because that is what makes Android 12+ offer the user the precise / approximate
+choice. Coarse counts as a grant — an approximate fix still drops the pin in the
+right neighbourhood. Asking is skipped entirely when the answer is already
+known, so a second tap on the button does not put a dialog in front of a user who
+has already given their answer.
+
+The native side is `MainActivity.requestLocation`, using `Activity`'s own
+`requestPermissions` rather than a support library, and it answers `false` on
+`onDestroy` so a dialog the user walked away from cannot leave the page's
+`getCurrentPosition` hanging.
 
 ## App-like behaviour
 
@@ -1022,7 +1104,8 @@ message that already names an icon will keep using it.
 * **Third party cookies are on.** The site embeds eSewa/Khalti payments and a
   Google map in iframes; blocking their cookies breaks checkout inside the app.
   The WebView only ever loads lyaideu.com, so the exposure is limited to the
-  providers the site itself embeds.
+  providers the site itself embeds. Those same frames are refused a position —
+  see [Location](#location).
 * **No HTTP error screen.** The WebView reports HTTP errors for sub-resources
   too, so a broken image cannot be told apart from a broken page. The server
   renders its own error page instead, as it would in a browser. Only
@@ -1030,6 +1113,11 @@ message that already names an icon will keep using it.
   the offline screen.
 * **Camera capture is not offered for uploads.** It would need a camera
   permission and a `FileProvider`; the gallery covers the site's upload cases.
+* **Location needs the device's own location services switched on.** The WebView
+  gets its position from the platform, exactly as a browser does. If the user has
+  location off system-wide, or is indoors with no provider fix available, the
+  website's "Use my current location" reports that and offers the map to drag by
+  hand — which is the site's own fallback, not an app failure.
 * `android/gradle.properties` disables Kotlin incremental compilation, which
   otherwise fails on Windows with *"Storage for … is already registered"*.
 * **Google sign-in needs `/.well-known/assetlinks.json` on the website** until
@@ -1050,10 +1138,9 @@ message that already names an icon will keep using it.
   OneSignal call in lyaideu.com's `lyaideu_notify()` — see
   [Live order notifications](#live-order-notifications).
 * **`api/notifications.php` on lyaideu.com must be updated before the app is
-  shipped.** Until it is, the app still shows a dismissable bell, but the
-  undismissable live notification and the "cannot clear until delivered" lock
-  stay inactive. See
-  [Live order notifications](#live-order-notifications).
+  shipped.** Until it is, the app still shows one-off alerts, but the
+  undismissable live notification and the "cannot clear until delivered" lock stay
+  inactive. See [Live order notifications](#live-order-notifications).
 
 ## Tests
 
@@ -1072,6 +1159,18 @@ chrome settings, the offline view, and the OneSignal permission gate — that th
 question goes out on the first launch, that no later launch asks again, that an
 already-answered question is not re-asked, and that a failed launch leaves the
 prompt unspent.
+
+`location_permission_test.dart` covers the origin policy, because that is where
+getting it wrong would actually hurt somebody: that the site's own origin is
+allowed, that `https://evil-lyaideu.com`, `https://lyaideu.com.evil.com`,
+`https://lyaideu.computer` and plain `http` are not, that the eSewa, Khalti and
+Google frames lyaideu.com really embeds are refused, and that a foreign origin is
+refused *without even consulting the native side* — answering "it happens to be
+granted already" would be the wrong reason to refuse. It also pins that an
+existing grant does not put a second dialog in front of the user, that a refusal
+is not retained so the user can change their mind from settings, and that a
+missing plugin or a platform exception answers "no" rather than hanging the
+page's `getCurrentPosition` on a `Future` that never completes.
 
 The live order feed is covered in two files. `order_notification_test.dart`
 checks what the app makes of the server's actual response — every status the

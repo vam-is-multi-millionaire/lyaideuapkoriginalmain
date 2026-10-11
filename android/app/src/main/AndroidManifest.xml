@@ -1,9 +1,25 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- The site is served over HTTPS and reached over the network. No storage,
-         camera or location permissions are needed: the WebView shares the app's
-         own permissions and uploads go through the Storage Access Framework. -->
+         camera or location permissions are needed for that: the WebView shares
+         the app's own permissions and uploads go through the Storage Access
+         Framework.
+
+         Location is here for the one feature that genuinely needs it. lyaideu.com
+         asks for a position on the checkout map, the profile address form and
+         phone sign-up, all of them behind a button the user has just tapped. A
+         WebView cannot reach the GPS on its own — it raises a prompt that the
+         host app must answer, and `webview_flutter_android` answers "no" when
+         nothing does — so without these two the website's own "Use my current
+         location" button silently fails and the user is told to check a browser
+         permission that does not exist.
+
+         Coarse is requested alongside fine on purpose: Android 12 and newer only
+         offer the user the precise / approximate choice when both are declared.
+         Neither is requested at launch. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <!-- Order notifications. POST_NOTIFICATIONS is the runtime permission
          Android 13 introduced and above; below 13 notifications need no

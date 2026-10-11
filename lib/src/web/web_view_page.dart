@@ -11,6 +11,7 @@ import '../notifications/notification_center.dart';
 import 'file_picker.dart';
 import 'google_sign_in.dart';
 import 'link_policy.dart';
+import 'location_permission.dart';
 import 'widgets/close_confirm_dialog.dart';
 import 'widgets/unavailable_view.dart';
 
@@ -532,6 +533,19 @@ class _WebViewPageState extends State<WebViewPage> {
     await AndroidWebViewCookieManager(
       const PlatformWebViewCookieManagerCreationParams(),
     ).setAcceptThirdPartyCookies(platform, true);
+
+    // Geolocation is the other thing the plugin leaves unanswered by default,
+    // and it answers "no" rather than asking. lyaideu.com asks for a position on
+    // the checkout map, the profile address form and phone sign-up, so without
+    // this the website's own "Use my current location" button silently fails.
+    //
+    // `setGeolocationEnabled` is deliberately not called: it already defaults
+    // to true, and setting it would only invite the question of what false would
+    // mean here — the answer is that the prompt above already refuses, which is
+    // the decision that actually matters.
+    await platform.setGeolocationPermissionsPromptCallbacks(
+      onShowPrompt: LocationPermissions.respondTo,
+    );
   }
 
   void _handlePageStarted(String url) {
