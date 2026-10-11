@@ -4,9 +4,8 @@ import 'package:flutter/material.dart';
 
 import 'app_config.dart';
 import 'app_theme.dart';
-import 'notifications/notification_center.dart';
 import 'notifications/local_notifications.dart';
-import 'notifications/widgets/notification_sheet.dart';
+import 'notifications/notification_center.dart';
 import 'web/web_view_page.dart';
 
 /// Root widget of the LyaiDeu app.
@@ -41,13 +40,6 @@ class _LyaideuAppState extends State<LyaideuApp> {
     super.dispose();
   }
 
-  void _openFeed() {
-    // Guarded on mounted because the banner lives inside the WebView route,
-    // which can be on its way out while a tap is still being dispatched.
-    if (!mounted) return;
-    unawaited(NotificationSheet.show(context, _center));
-  }
-
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -57,10 +49,11 @@ class _LyaideuAppState extends State<LyaideuApp> {
       // The WebView is the whole app. Notification permission is asked from
       // `main`, before the first frame, so nothing has to wrap this to raise it.
       //
-      // [NotificationCenter] is handed down rather than inherited: exactly one
-      // widget listens to it, and a plain constructor argument makes that
-      // dependency visible instead of implied.
-      home: WebViewPage(notificationCenter: _center, onOpenFeed: _openFeed),
+      // [NotificationCenter] is handed down rather than inherited because the
+      // WebView is the only thing that can act on it — it starts the poll once
+      // the cookie jar has a session, and it is what loads the page a tapped
+      // notification points at. Nothing is drawn from it.
+      home: WebViewPage(notificationCenter: _center),
     );
   }
 }

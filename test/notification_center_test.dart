@@ -13,9 +13,6 @@ class FakePresenter implements LocalNotificationPresenter {
   final List<String> cleared = <String>[];
 
   @override
-  Future<bool> canPost() async => true;
-
-  @override
   Future<void> showOngoing({
     required String title,
     required String message,
@@ -61,8 +58,7 @@ void main() {
 
       expect(center.isLocked, isTrue);
       expect(center.liveOrder?.orderId, 128);
-      expect(center.liveStage, OrderStage.preparing);
-      expect(center.showBanner, isTrue);
+      expect(center.liveOrder?.stage, OrderStage.preparing);
     });
 
     test('a delivered order does not lock it', () async {
@@ -80,7 +76,6 @@ void main() {
 
       expect(center.isLocked, isFalse);
       expect(center.liveOrder, isNull);
-      expect(center.lockReason, isNull);
     });
 
     test('a cancelled order does not lock it either', () async {
@@ -141,17 +136,25 @@ void main() {
       expect(askedServer, isFalse);
     });
 
-    test('the reason is phrased as the rule, not as a failure', () async {
-      final center = _center([
-        _row(id: 1, orderId: 128, status: 'Out for delivery'),
-      ]);
+    test('the ongoing notification is what the lock is holding up', () async {
+      // The rule the lock exists to serve. With no in-app banner any more, the
+      // ongoing notification is the *only* place the order is tracked, so it
+      // being posted and staying posted is the behaviour worth pinning.
+      final presenter = FakePresenter();
+      final center = NotificationCenter(
+        readFeed: _feeder([
+          _row(id: 1, orderId: 128, status: 'Out for delivery'),
+        ]),
+        presenter: presenter,
+      );
       addTearDown(center.dispose);
 
       await center.refresh();
+      await _settle();
 
-      final reason = center.lockReason;
-      expect(reason, contains('128'));
-      expect(reason, contains('clears when it is delivered'));
+      expect(center.isLocked, isTrue);
+      expect(presenter.ongoing, hasLength(1));
+      expect(presenter.cleared, isEmpty);
     });
 
     test('once delivered, clearing works again', () async {
@@ -334,7 +337,6 @@ void main() {
 
       expect(center.isLocked, isFalse);
       expect(center.liveOrder, isNull);
-      expect(center.lockReason, isNull);
     });
 
     test('a status the app has never heard of does not lock the feed', () async {
@@ -403,8 +405,7 @@ void main() {
       await _settle();
 
       expect(presenter.once, isEmpty, reason: 'history is not news');
-      // They are still in the feed and still counted. Only the alert is withheld.
-      expect(center.items, hasLength(3));
+      // They are still counted as unread. Only the alert is withheld.
       expect(center.unread, 3);
     });
 

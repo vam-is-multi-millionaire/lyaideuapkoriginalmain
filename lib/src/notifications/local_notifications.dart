@@ -27,9 +27,6 @@ import 'order_notification.dart';
 /// on a machine that has no Android. The narrow surface below is the seam that
 /// lets those decisions be tested without one.
 abstract class LocalNotificationPresenter {
-  /// Whether the OS will show anything at all right now.
-  Future<bool> canPost();
-
   /// Posts, or replaces, the undismissable notification for an order in flight.
   Future<void> showOngoing({
     required String title,
@@ -179,21 +176,6 @@ final class PluginLocalNotifications implements LocalNotificationPresenter {
   FlutterLocalNotificationsPlugin get _plugin => LocalNotifications.plugin;
 
   bool get _isInitialized => LocalNotifications.isInitialized;
-
-  @override
-  Future<bool> canPost() async {
-    if (!_isInitialized) return false;
-    if (defaultTargetPlatform != TargetPlatform.android) return true;
-    try {
-      final android = _plugin
-          .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin
-          >();
-      return await android?.areNotificationsEnabled() ?? false;
-    } on Object {
-      return false;
-    }
-  }
 
   @override
   Future<void> showOngoing({

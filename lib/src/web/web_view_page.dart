@@ -8,7 +8,6 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import '../app_config.dart';
 import '../app_theme.dart';
 import '../notifications/notification_center.dart';
-import '../notifications/widgets/live_order_banner.dart';
 import 'file_picker.dart';
 import 'google_sign_in.dart';
 import 'link_policy.dart';
@@ -36,23 +35,21 @@ enum BackAction {
 /// The app deliberately draws no chrome of its own: the website is already
 /// responsive and owns the entire screen.
 ///
-/// The one exception is [LiveOrderBanner], and it is the exception the product
-/// asks for rather than a lapse of that rule: a customer waiting on a delivery
-/// needs to know it moved without finding a tab. It is drawn *over* the page
-/// rather than above it, so the WebView's box and the site's layout never
-/// change — see [LiveOrderBanner] for why that distinction is load bearing here.
+/// That includes notifications. Order updates reach the user through the system
+/// notification that [NotificationCenter] posts, and the in-app list is reached
+/// through the bell that lyaideu.com draws inside the page itself — the same
+/// bell, over the same rows, as in a browser. Nothing is overlaid on the
+/// WebView, so the page's geometry is untouched and nothing here has to be kept
+/// out of the site's way.
+///
+/// [notificationCenter] is still passed in, for the two things the WebView
+/// alone can do: starting the poll once the cookie jar has a session, and
+/// loading the page a tapped notification points at.
 class WebViewPage extends StatefulWidget {
-  const WebViewPage({
-    super.key,
-    required this.notificationCenter,
-    required this.onOpenFeed,
-  });
+  const WebViewPage({super.key, required this.notificationCenter});
 
   /// The live order feed, owned by the app so that it outlives this route.
   final NotificationCenter notificationCenter;
-
-  /// Opens the full notification list.
-  final VoidCallback onOpenFeed;
 
   /// Window insets the WebView must not report to the page.
   ///
@@ -728,24 +725,6 @@ class _WebViewPageState extends State<WebViewPage> {
             Padding(padding: pageInsets, child: _page),
             if (_isUnavailable)
               Positioned.fill(child: UnavailableView(onRetry: _retry)),
-            // Above the page and below the offline view, and inside the page
-            // insets so it sits under the status bar rather than under it.
-            //
-            // `Positioned`, not a sibling of the `Padding` above: a row here
-            // would resize the WebView and reflow the site, moving every
-            // `position: fixed` rule on it. See [LiveOrderBannerHost].
-            Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              child: Padding(
-                padding: pageInsets,
-                child: LiveOrderBannerHost(
-                  center: widget.notificationCenter,
-                  onOpenFeed: widget.onOpenFeed,
-                ),
-              ),
-            ),
           ],
         ),
       ),

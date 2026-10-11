@@ -116,57 +116,24 @@ class NotificationCenter extends ChangeNotifier
   /// The last feed successfully read, or `null` if there has never been one.
   NotificationFeed? get feed => _feed;
 
-  /// Every row, newest first.
-  List<OrderNotification> get items => _feed?.items ?? const <OrderNotification>[];
-
-  /// How many are unread.
+  /// How many rows the server says are unread.
   ///
-  /// The server's own count rather than a count of [items], because the feed is
-  /// capped at 40 rows and a long lived account can hold more unread than that.
-  /// While the feed is locked this can never reach zero — that is the point —
-  /// so it is not recomputed from the rows the user happens to have open.
+  /// The server's own count rather than a count of the rows, because the feed is
+  /// capped at 40 and a long lived account can hold more unread than that.
   int get unread => _feed?.unread ?? 0;
 
-  /// Orders in flight, newest first.
-  List<OrderNotification> get liveOrders => List.unmodifiable(_liveOrders);
-
-  /// The order the banner speaks for: the most recent one still moving.
+  /// The order an ongoing notification would be tracking, or `null`.
   ///
   /// `null` when nothing is in flight, which is what frees the notification.
-  OrderNotification? get liveOrder => _liveOrders.isEmpty ? null : _liveOrders.first;
+  OrderNotification? get liveOrder =>
+      _liveOrders.isEmpty ? null : _liveOrders.first;
 
   /// Whether the feed is locked — unread rows cannot be cleared and the ongoing
   /// system notification stays up.
   bool get isLocked => _liveOrders.isNotEmpty;
 
-  /// Whether the app has anything at all to show.
-  bool get hasSomethingToShow => isLocked || unread > 0;
-
-  /// The stage of [liveOrder], or [OrderStage.unknown] when there is none.
-  OrderStage get liveStage => liveOrder?.stage ?? OrderStage.unknown;
-
-  /// Whether the banner should be on screen.
-  ///
-  /// Tied to [hasSomethingToShow] and nothing else, so a completed order with
-  /// one unread confirmation left still keeps the bell chip visible until the
-  /// user has dealt with it.
-  bool get showBanner => hasSomethingToShow;
-
-  /// Why the feed is locked, phrased for the user.
-  ///
-  /// Shown in place of the "Mark all read" button rather than as an error, so
-  /// that being unable to clear the notification reads as the point of the
-  /// feature rather than as something broken.
-  String? get lockReason {
-    final order = liveOrder;
-    if (order == null) return null;
-    // "Order #128 is on the way. This clears when it is delivered." The stage
-    // title is used rather than its longer description because it is the only
-    // one of the two that reads as the predicate of "is" without having to be
-    // rewritten for every stage.
-    return 'Order #${order.orderId} is ${liveStage.title.toLowerCase()}. '
-        'This clears when it is delivered.';
-  }
+  /// Whether there is anything the app should be polling quickly for.
+  bool get isBusy => isLocked || unread > 0;
 
   /// Starts polling.
   ///
@@ -508,7 +475,7 @@ class NotificationCenter extends ChangeNotifier
   void _schedule() {
     _timer?.cancel();
     if (!_hasStarted) return;
-    _timer = Timer(hasSomethingToShow ? activeInterval : idleInterval, () {
+    _timer = Timer(isBusy ? activeInterval : idleInterval, () {
       unawaited(refresh());
     });
   }

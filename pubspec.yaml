@@ -28,7 +28,7 @@ dependencies:
   # push today. The notifications a customer actually receives come from the
   # website's own notifications table, polled with `http` below. See the
   # "Notifications" section of README.md.
-  onesignal_flutter: 5.5.2
+  onesignal_flutter: ^5.7.0
   # Posts the ongoing order notification in the system shade. This one does the
   # work: it is what makes the notification undismissable while a delivery is
   # in flight (`ongoing: true`, which Android refuses to let a swipe remove).

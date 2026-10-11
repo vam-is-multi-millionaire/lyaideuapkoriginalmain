@@ -50,24 +50,9 @@ enum OrderStage {
   ///
   /// [OrderStage.unknown] is **not** live. That is the whole point of this
   /// getter: "I cannot tell" must never be read as "do not let the user clear
-  /// this", or an API that has not been deployed yet would pin a banner to the
-  /// screen forever with nothing behind it. See [OrderNotification.isLive].
+  /// this", or an API that has not been deployed yet would pin a notification
+  /// to the screen forever with nothing behind it. See [OrderNotification.isLive].
   bool get isLive => !isFinished && this != OrderStage.unknown;
-
-  /// How far along the happy path this stage is, 0 through 1.
-  ///
-  /// Drives the progress strip in the banner. A cancelled order has no position
-  /// on that path, so it reports as full rather than sitting at zero and
-  /// looking like the delivery never started.
-  double get progress => switch (this) {
-    OrderStage.pending => 0.05,
-    OrderStage.accepted => 0.25,
-    OrderStage.preparing => 0.5,
-    OrderStage.ready => 0.7,
-    OrderStage.delivery => 0.9,
-    OrderStage.delivered || OrderStage.cancelled => 1,
-    OrderStage.unknown => 0,
-  };
 }
 
 /// One row of the notification feed at `api/notifications.php`.
@@ -113,9 +98,6 @@ class OrderNotification {
   /// Requires a real order id *and* a real status. A row the server could not
   /// attach an order to is not a live order, whatever it says.
   bool get isLive => orderId != null && orderId! > 0 && stage.isLive;
-
-  /// Whether the delivery this row belongs to is over.
-  bool get isFinished => orderId != null && orderId! > 0 && stage.isFinished;
 
   /// The full site URL this notification opens.
   ///

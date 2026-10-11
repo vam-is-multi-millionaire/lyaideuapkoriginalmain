@@ -47,9 +47,6 @@ lib/
                                    session cookies
       local_notifications.dart     the ongoing, undismissable system notification
       notification_center.dart     polling, the "cannot be cleared" lock, alerting
-      widgets/
-        live_order_banner.dart     the sticky order banner
-        notification_sheet.dart    the full notification feed
     web/
       web_view_page.dart           the WebView screen, its state and the back
                                    button policy
@@ -740,8 +737,9 @@ It is fetched in a **separate query** rather than joined onto the feed query, so
 
 **Upload that file to lyaideu.com before shipping the app.** Until you do, every
 order reads as "status unknown", which the app deliberately treats as *not* live —
-it will never lock a banner to the screen over a value it did not receive. The
-app falls back to a plain dismissable bell and logs one line to logcat saying so:
+it will never hold an undismissable notification over a value it did not
+receive. The app falls back to plain one-off alerts and logs one line to logcat
+saying so:
 
 ```
 Notification feed carries no order_status. Live order tracking and the
@@ -759,18 +757,28 @@ message text. While the server reports any order in flight — `Pending`,
   Android refuses to let a swipe remove;
 * rewrites that same notification on every step rather than stacking a new one,
   so the shade shows one truthful line instead of seven stale ones;
-* offers **no "Mark all read"** — the request is refused in the app and the
-  server is never even asked, so nothing can be cleared out from under it.
+* **never marks anything as read on its own**, so the website's own bell inside
+  the page keeps showing its unread count and keeps withholding "Mark all read"
+  for as long as the order is in flight.
 
 The moment the server reports `Delivered` or `Cancelled`, the lock releases
-itself: the ongoing notification is cancelled and the button comes back. An
+itself: the ongoing notification is cancelled, and the website's bell becomes
+clearable again because it is the same row with the same `is_read`. An
 undismissable notification is only acceptable if its removal is automatic and
 truthful.
+
+There is **no in-app notification UI at all** — no banner, no overlay, no bell
+of the app's own. Order updates reach the user through the system notification,
+and the in-app list is the bell that lyaideu.com already draws inside the page,
+over the same rows. That keeps the app's founding rule true: the website owns
+the entire screen, and nothing this app draws can sit on top of it or change how
+the page lays out.
 
 Guards on that rule, each because its absence produces a specific wrong answer:
 
 * **Unknown is not live.** A missing or unrecognised status must never be read
-  as "still going", or an older server would pin a banner to the screen forever.
+  as "still going", or an older server would hold an undismissable notification
+  over the screen forever.
 * **A failed poll is not an empty feed.** A dropped connection returns `null`
   and changes nothing. If it returned an empty feed, a tunnel would look
   identical to "your order is over" and would wipe a live delivery off screen.
@@ -783,18 +791,23 @@ Guards on that rule, each because its absence produces a specific wrong answer:
 
 #### What the user sees
 
-* A **sticky banner** under the status bar: bell with an unread badge, the order
-  id, its stage, and a five-step progress strip. No close button.
-* Tapping it opens that order in the WebView; tapping the bell opens the **feed
-  sheet**, the same list the website shows, whose footer states the reason it
-  cannot be cleared rather than showing a disabled button.
-* With no live order but something unread, the banner becomes a compact chip and
-  can be cleared normally.
+#### What the user sees
 
-The banner is drawn **over** the WebView, not above it. A row there would resize
-the WebView, reflow the document and move every `position: fixed` rule on the
-site — `.bottom-nav` included — out from under the user's thumb. Overlaying
-leaves the page geometry exactly as a mobile browser gives it.
+Only the system notification, and the website's own bell.
+
+* An ongoing notification that cannot be swiped away, titled
+  `Order #128 · On the way` and carrying the website's own sentence, rewritten
+  on every step rather than stacked.
+* A heads-up banner and a sound as each step lands, because the channel is
+  created at `Importance.max`.
+* Tapping it opens that order in the WebView. A tap that cold-starts the app
+  lands before any page exists, so the URL is held until the WebView registers
+  a navigation handler rather than being dropped.
+* `Delivered` or `Cancelled` takes the notification down by itself, and posts a
+  short confirmation instead.
+* The in-app list is the bell lyaideu.com already draws inside the page, reading
+  the same rows — so nothing this app draws can sit on top of the website or
+  change how it lays out.
 
 #### What it does not do
 
@@ -814,15 +827,13 @@ lib/src/notifications/
   notification_api.dart         the feed over HTTP, with the WebView's cookies
   local_notifications.dart      flutter_local_notifications; the ongoing post
   notification_center.dart      polling, the lock, and when to alert
-  widgets/
-    live_order_banner.dart      the sticky banner
-    notification_sheet.dart     the full feed
 ```
 
-`NotificationCenter` takes its feed reader, its mark-as-read writers and its
-`LocalNotificationPresenter` as constructor arguments. That is what lets the
-whole lock — the part that matters — be tested with no WebView, no cookie jar, no
-server and no Android. See `notification_center_test.dart`.
+`NotificationCenter` draws nothing. It is the whole notification feature's logic
+and it has no widget at all, which is what lets it be tested with no WebView, no
+cookie jar, no server and no Android. Its feed reader, its mark-as-read writers
+and its `LocalNotificationPresenter` are all constructor arguments. See
+`notification_center_test.dart`.
 
 ---
 
@@ -1071,10 +1082,9 @@ unusable row not costing the user the rest of the feed.
 `notification_center_test.dart` covers the lock, because that is the behaviour
 worth protecting: that a live order cannot be cleared and the server is never
 even asked; that it releases itself the moment the order is delivered; that the
-ongoing notification is rewritten rather than stacked, and is not re-alerted by a
-poll that changed nothing; that a failed poll cannot be mistaken for a finished
-delivery; that a day of silence is not a live order; and that a quiet second
-order cannot release the lock on a moving one. `live_order_banner_test.dart`
-then checks the same rules from the outside — that there is no close button on
-the banner while an order is moving, and that the sheet states the reason it
-cannot be cleared instead of showing a dead button.
+ongoing notification is posted, rewritten rather than stacked, and not
+re-alerted by a poll that changed nothing; that it is taken down on sign-out,
+because an undismissable notification nobody can remove is unrecoverable; that a
+failed poll cannot be mistaken for a finished delivery; that a day of silence is
+not a live order; that a quiet second order cannot release the lock on a moving
+one; and that signing in does not announce every row the account ever had.
