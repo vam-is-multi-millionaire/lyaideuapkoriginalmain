@@ -3,9 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'app_config.dart';
+import 'app_entry_gate.dart';
 import 'app_theme.dart';
 import 'notifications/local_notifications.dart';
 import 'notifications/notification_center.dart';
+import 'onboarding/onboarding_page.dart';
 import 'web/web_view_page.dart';
 
 /// Root widget of the LyaiDeu app.
@@ -46,14 +48,29 @@ class _LyaideuAppState extends State<LyaideuApp> {
       title: AppConfig.appName,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
-      // The WebView is the whole app. Notification permission is asked from
-      // `main`, before the first frame, so nothing has to wrap this to raise it.
+      // The WebView is the app. Notification permission is asked from `main`,
+      // before the first frame, so nothing has to wrap this to raise it.
+      //
+      // [AppEntryGate] is in front of it because a first launch opens on the
+      // onboarding rather than on the site. It reads one flag, shows the
+      // onboarding if the flag says the user has not been through it, and
+      // swaps in the WebView once they have — so the site is not loaded, and
+      // the WebView is not built, behind the onboarding.
       //
       // [NotificationCenter] is handed down rather than inherited because the
       // WebView is the only thing that can act on it — it starts the poll once
       // the cookie jar has a session, and it is what loads the page a tapped
-      // notification points at. Nothing is drawn from it.
-      home: WebViewPage(notificationCenter: _center),
+      // notification points at. Nothing is drawn from it. It is owned here
+      // rather than by [WebViewPage] so that it outlives the route, and so
+      // that a notification tapped while the onboarding is still up is held by
+      // `open` until the WebView attaches.
+      home: AppEntryGate(
+        onboarding: (
+          BuildContext context,
+          Future<void> Function() onFinished,
+        ) => OnboardingPage(onFinished: onFinished),
+        website: WebViewPage(notificationCenter: _center),
+      ),
     );
   }
 }

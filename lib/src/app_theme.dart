@@ -15,6 +15,17 @@ abstract final class AppTheme {
   /// white page background of the website to avoid a flash on load.
   static const Color surface = Colors.white;
 
+  /// A soft tint of [primary], for the one place the onboarding needs a
+  /// surface of its own: standing in for an illustration that has not been
+  /// added yet, so a missing file degrades to a blank panel of the right size
+  /// rather than to a broken page.
+  ///
+  /// The onboarding takes [primary] from here rather than repeating the hex, so
+  /// that it cannot drift away from the launcher icon, the splash and the
+  /// notification tint. See the "Branding" section of README.md for why this
+  /// value is the one sampled out of the logo.
+  static const Color primaryTint = Color(0xFFFFF0E5);
+
   static ThemeData light() => ThemeData(
     useMaterial3: true,
     colorScheme: ColorScheme.fromSeed(seedColor: primary, surface: surface),

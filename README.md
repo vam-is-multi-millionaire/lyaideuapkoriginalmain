@@ -39,6 +39,7 @@ lib/
     app.dart                       MaterialApp
     app_config.dart                site URL, app name and the OneSignal app id
     app_theme.dart                 brand colour and ThemeData
+    app_entry_gate.dart            which screen a launch opens on
     notifications/
       one_signal_service.dart      the only file that touches the OneSignal SDK
       notification_permission.dart asks for permission, once, on first launch
@@ -50,6 +51,18 @@ lib/
     permissions/
       app_permissions.dart         the one policy for asking for notifications
                                    and location, on every launch until granted
+    onboarding/
+      onboarding_page.dart         the three first-launch screens and their
+                                   navigation
+      onboarding_slide.dart        one screen's copy and artwork, and the three
+                                   of them
+      onboarding_status.dart       the "has seen it" flag, in shared_preferences
+      onboarding_style.dart        the onboarding's own tokens, off AppTheme
+      widgets/
+        onboarding_slide_view.dart artwork, heading and description on one page
+        onboarding_illustration.dart  the asset, fitted without cropping
+        onboarding_pagination.dart the three dots
+        onboarding_action_button.dart  the rounded brand CTA
     web/
       web_view_page.dart           the WebView screen, its state and the back
                                    button policy
@@ -68,6 +81,8 @@ android/app/src/main/
 tool/assetlinks/                   assetlinks.json to publish for the App Link
 tool/branding/                     the official logo, the generator script and
                                    the icon masters it produces
+assets/images/onboarding/          the three onboarding illustrations, WebP
+assets/images/onboarding_*.png     their PNG masters, not shipped in the app
 test/                              unit and widget tests
 ```
 
@@ -770,6 +785,91 @@ with the keyboard open and closed, plus the counterfactual showing the default
 `MediaQuery` from a context *above* the `Scaffold` — reading it from inside the
 body zeroes `viewInsets.bottom` and hides the problem completely.
 
+## Onboarding
+
+Three screens, shown once, before the website. They exist to explain what
+LyaiDeu delivers to someone opening the app for the first time; after that the
+app goes straight to lyaideu.com.
+
+### What decides
+
+`AppEntryGate` (`lib/src/app_entry_gate.dart`) is the whole of the routing. It
+reads one boolean from `SharedPreferences` and builds one of two screens. Two
+rules matter:
+
+* **The WebView is not built until onboarding is over.** It is not behind the
+  onboarding with a transparent page in front of it; it is not in the tree at
+  all. So nothing is fetched, no cookie jar is touched and no platform view is
+  created while the onboarding is up, and the WebView is constructed exactly
+  once, on the launch that needs it.
+* **The flag is written before the answer changes.** Skip and Get Started are
+  both wired to one handler, which writes `hasCompletedOnboarding` and *then*
+  swaps the screen. A second press, or one that lands while the write is still
+  in flight, does nothing.
+
+`NotificationCenter` outlives this: a notification tapped while the onboarding is
+still up is held by `open` and delivered once the WebView attaches, exactly as
+it already was for a cold start.
+
+### Why a blank white frame
+
+Reading the flag is one platform round trip. That gap is filled with
+`AppTheme.surface`, which is the same white as the native launch window and the
+same white the WebView paints while lyaideu.com loads. The handover is therefore
+invisible, and the onboarding's own background being white rather than tinted is
+what makes the last slide → website transition not a colour change.
+
+### Why the read cannot strand anyone
+
+`OnboardingStatus.isComplete` answers `false` when the store cannot be read, and
+`markComplete` swallows its own failures. Both errors are logged rather than
+hidden. The chosen direction costs one pass through three screens; the other
+direction skips the onboarding for good for someone who has never seen it.
+
+Nothing else is written. The WebView's cookies and DOM storage belong to the
+WebView and the rest of the preferences belong to the notification code — one
+key cannot touch either.
+
+### The illustrations
+
+`assets/images/onboarding/*.webp`, three files at 1122 x 1402, which is why they
+are all the same visual scale and why `pubspec.yaml` can declare the directory
+rather than name them. The PNG masters sit one directory up and are
+deliberately **not** declared: ~5.8 MB of artwork the app never draws.
+
+Decoding is where the memory is, not the bundle. A 1122 x 1402 image is 6.3 MB as
+RGBA and there are three of them, so `OnboardingIllustration` passes `cacheWidth`
+and lets `ResizeImage` scale during decode rather than allocate the full bitmap.
+`BoxFit.contain` inside a shared `AspectRatio` is what keeps `cover` from
+cropping the rider on slide one or the phone on slide three, and a file that is
+missing from the bundle degrades to a tinted panel of the right size rather than
+a broken page.
+
+### Motion
+
+Short, once, and skippable. The illustration and the copy fade and rise in on
+first arrival only, so coming back to a slide is instant. The entrance is
+started from `ScrollUpdateNotification` during a swipe — which is dispatched for
+a drag but **not** for a driven scroll — and from the Next button, the
+pagination dots and the back button directly. `MediaQuery.disableAnimationsOf`
+is honoured: with reduced motion the content is simply there.
+
+### Layout
+
+`LayoutBuilder` plus `Expanded`/`Flexible`, and a scroll view as a safety net on
+the copy alone so a large system font can scroll instead of overflowing. Tested
+at 320 x 480 with the font at 1.8x, at 360 x 560, and at 1024 x 700, where the
+copy is capped at 460 dp rather than run across the whole width.
+
+### What it does not say
+
+The copy claims only what the service does: you order, you can follow it, it
+arrives. No delivery time, no guarantee, no coverage beyond what the website
+states. There is no age gate, and there should not be one — soft drinks, water,
+juice and coffee are ordinary products. If legally restricted products are ever
+sold, that belongs in their own category and purchase flow with whatever
+verification the law requires, not in front of the app.
+
 ## Notifications
 
 There are **two** notification systems in this app, and they do different jobs.
@@ -1074,6 +1174,12 @@ down in three places that have to agree: `BRAND` in `generate_icons.py`,
 in `lib/src/app_theme.dart`. It replaced the earlier `#E76608`, which was the
 old favicon-derived orange and was visibly not the same colour as this logo.
 
+The onboarding takes the colour from `AppTheme.primary` **by reference** rather
+than repeating the hex, and adds exactly one token, `AppTheme.primaryTint`
+(`#FFF0E5`), so it cannot drift away from the icon, the splash or the
+notification tint. If you ever want to change the brand, change it in those
+three places and the onboarding follows.
+
 ### Why the notification icon is not the logo file
 
 Android renders a notification's small icon as a **silhouette**: it keeps only
@@ -1166,7 +1272,28 @@ from the WebView, which are trusted as the callback, and the cold-start race),
 the back button policy (history first, ask on the root, close elsewhere, and what
 counts as the home page) and the close dialog including that dismissing it means
 No, the page geometry under a simulated keyboard, the WebView composition and
-chrome settings, and the offline view.
+chrome settings, the offline view, and the onboarding.
+
+`onboarding_page_test.dart` covers the three screens and the navigation between
+them: that Next advances and the button follows the slide, that a swipe works,
+that Get Started on the last slide finishes rather than looping, that the dots
+follow the slide and are tappable at 44 dp, that Skip is offered on the first
+two and is neither tappable nor announced on the third, that back goes to the
+previous slide and only leaves the app from the first, that the illustrations
+are all drawn at the same scale and keep their aspect ratio on a wide screen,
+that nothing overflows at 320 x 480 with the font at 1.8x, and that reduced
+motion means the copy is there at the first frame. It also pins the copy itself:
+that no slide claims a delivery time, a guarantee, a safety property or an area.
+
+`onboarding_status_test.dart` covers the flag: that a fresh install has not been
+onboarded, that completing is remembered under exactly the documented key, that
+completing twice is harmless, and that a store which cannot be read answers
+"not yet" while a store which cannot be written to does not block finishing.
+
+`app_entry_gate_test.dart` covers the decision: that a first launch opens on the
+onboarding, that finishing writes the flag *before* the website appears, that
+the WebView is not constructed until then and is then constructed exactly once,
+and that a later launch goes straight through.
 
 `location_permission_test.dart` covers the origin policy, because that is where
 getting it wrong would actually hurt somebody: that the site's own origin is

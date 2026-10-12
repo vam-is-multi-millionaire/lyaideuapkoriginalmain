@@ -60,6 +60,16 @@ dev_dependencies:
 flutter:
   uses-material-design: true
 
+  # The three first-launch onboarding illustrations, WebP at the size they are
+  # drawn at (1122 x 1402). Decoded down to the box each is shown in by
+  # OnboardingIllustration, so the files are the only large thing in the bundle.
+  #
+  # The PNG masters of these sit one directory up in assets/images and are
+  # deliberately *not* listed here: that is where the artwork is edited and
+  # converted, and declaring them would ship ~5.8 MB that the app never draws.
+  assets:
+    - assets/images/onboarding/
+
 flutter_launcher_icons:
   android: true
   ios: false
