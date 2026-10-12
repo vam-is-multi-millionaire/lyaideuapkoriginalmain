@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'app_theme.dart';
 import 'onboarding/onboarding_status.dart';
+import 'permissions/app_permissions.dart';
 
 /// Decides what the app opens on: the onboarding, or the website.
 ///
@@ -10,7 +13,9 @@ import 'onboarding/onboarding_status.dart';
 /// below it knows that onboarding exists, and nothing above it has to repeat the
 /// answer.
 ///
-/// Two rules, and they are the reason this is not simply a `bool` in `main`:
+/// It also owns the one moment the app is allowed to interrupt the user with a
+/// system dialog. Three rules, and they are the reason this is not simply a
+/// `bool` in `main`:
 ///
 /// * **The website is not built until onboarding is over.** [website] is only
 ///   inserted into the tree once the flag has been read, so nothing is fetched
@@ -21,6 +26,9 @@ import 'onboarding/onboarding_status.dart';
 ///   the handler that writes it, so a Skip and a Get Started are the same path
 ///   and neither can navigate twice: the second press, or the press that lands
 ///   while the first write is still in flight, does nothing.
+/// * **Nothing is asked of the user before the app has shown itself.** The
+///   notification and location questions go out only once this gate has settled
+///   on the website. See [_AppEntryGateState._askPermissions].
 class AppEntryGate extends StatefulWidget {
   const AppEntryGate({
     required this.onboarding,
@@ -53,6 +61,9 @@ class _AppEntryGateState extends State<AppEntryGate> {
   /// Set before the first write, so a second press cannot start another.
   bool _finishing = false;
 
+  /// Whether the permissions have been asked on this launch.
+  bool _askedPermissions = false;
+
   @override
   void initState() {
     super.initState();
@@ -66,6 +77,10 @@ class _AppEntryGateState extends State<AppEntryGate> {
     final completed = await OnboardingStatus.isComplete();
     if (!mounted) return;
     setState(() => _completed = completed);
+
+    // Only for someone who has already been through the onboarding. The
+    // first-launch path asks below, in [_finish].
+    if (completed) _askPermissions();
   }
 
   /// What Skip and Get Started both call.
@@ -76,6 +91,42 @@ class _AppEntryGateState extends State<AppEntryGate> {
     await OnboardingStatus.markComplete();
     if (!mounted) return;
     setState(() => _completed = true);
+
+    _askPermissions();
+  }
+
+  /// Asks for notifications and location, once per launch, and never awaited.
+  ///
+  /// This is the only place either is asked from, and it is deliberately *after*
+  /// the entry flow rather than inside it. The reason is that these two
+  /// questions make no sense to a user who has not seen the app yet: a first
+  /// launch used to open with a notification dialog and a location dialog
+  /// stacked on top of the onboarding, so somebody who had not read a single
+  /// word about LyaiDeu was being asked whether it could interrupt them and
+  /// where they were. The same answer, asked a few seconds later once the
+  /// website is loading behind it, is a question about the app they are looking
+  /// at.
+  ///
+  /// A launch that has already been onboarded has no onboarding to wait for, so
+  /// it asks as soon as the website is on screen — which is what it did before,
+  /// and is what keeps [AppPermissions]' "ask again until granted" policy intact.
+  /// Each launch goes through here once, because each launch builds a new gate.
+  ///
+  /// Neither awaited, for the reason the call moved here in the first place: it
+  /// puts system dialogs in front of the user, and holding the frame for them
+  /// would stall lyaideu.com behind them. Failures are logged inside
+  /// [AppPermissions] and never thrown — a permission flow that cannot start
+  /// must not stop the website from loading.
+  ///
+  /// Deferred by one frame on purpose, so the dialog can never appear in front
+  /// of the onboarding it is waiting behind.
+  void _askPermissions() {
+    if (_askedPermissions) return;
+    _askedPermissions = true;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(AppPermissions.requestOnLaunch());
+    });
   }
 
   @override

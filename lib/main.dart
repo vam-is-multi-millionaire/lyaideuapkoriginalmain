@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 
 import 'src/app.dart';
 import 'src/notifications/one_signal_service.dart';
-import 'src/permissions/app_permissions.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -23,7 +22,7 @@ void main() {
     ),
   );
 
-  // Both of these are deliberately not awaited.
+  // Deliberately not awaited.
   //
   // `OneSignal.initialize` returns once the SDK has been configured locally — a
   // couple of platform channel round trips — and the device registers with
@@ -31,16 +30,17 @@ void main() {
   // that much and gain nothing. OneSignal sends no messages today anyway;
   // lyaideu.com never calls its API. See README.
   //
-  // The permission requests are not awaited either, but for the opposite
-  // reason: they put a system dialog in front of the user, and holding `runApp`
-  // until they are answered would leave the app showing nothing at all — not
-  // even a frame — for as long as the user takes to read them.
+  // Failures are logged rather than thrown: push notifications are not what
+  // this app is, and a failure must not stop the WebView from loading
+  // lyaideu.com.
   //
-  // Failures are logged rather than thrown: notifications and location are not
-  // what this app is, and a permission flow that cannot start must not stop the
-  // WebView from loading lyaideu.com.
+  // The notification and location permissions used to be asked from here too.
+  // They are not any more — they now wait until the app has finished its entry
+  // flow and is showing the website, so that a user who has just installed the
+  // app is not met by two system dialogs before they have seen what it is. See
+  // `_askPermissions` in `src/app_entry_gate.dart`, which is the only place they
+  // are asked from now.
   unawaited(_startNotifications());
-  unawaited(AppPermissions.requestOnLaunch());
 
   runApp(const LyaideuApp());
 }

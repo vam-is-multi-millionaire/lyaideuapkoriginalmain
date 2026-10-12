@@ -39,7 +39,9 @@ lib/
     app.dart                       MaterialApp
     app_config.dart                site URL, app name and the OneSignal app id
     app_theme.dart                 brand colour and ThemeData
-    app_entry_gate.dart            which screen a launch opens on
+    app_entry_gate.dart            which screen a launch opens on, and the one
+                                   place that may put a dialog in front of the
+                                   user
     notifications/
       one_signal_service.dart      the only file that touches the OneSignal SDK
       notification_permission.dart asks for permission, once, on first launch
@@ -50,7 +52,8 @@ lib/
       notification_center.dart     polling, the "cannot be cleared" lock, alerting
     permissions/
       app_permissions.dart         the one policy for asking for notifications
-                                   and location, on every launch until granted
+                                   and location, on every launch until granted,
+                                   once the entry flow is over
     onboarding/
       onboarding_page.dart         the three first-launch screens and their
                                    navigation
@@ -410,9 +413,11 @@ location. Nothing is prompted there that the user did not already ask for.
 **And once per launch, on top.** If the permission is still not granted,
 `AppPermissions.requestOnLaunch` asks again — see
 [Permission is asked on every launch](#permission-is-asked-on-every-launch-until-it-is-granted)
-for why a refusal no longer ends the conversation. Between them, the two covers
-mean a user who never opens the checkout still gets asked, and a user who opens
-it gets asked exactly when they wanted to be.
+for why a refusal no longer ends the conversation, and for why on a first launch
+that question now waits until the onboarding is over rather than landing on top
+of it. Between them, the two covers mean a user who never opens the checkout
+still gets asked, and a user who opens it gets asked exactly when they wanted to
+be.
 
 No dialog of the app's own is drawn in either case. The user goes straight from
 a tap to the Android system prompt, which is what Chrome does, and it keeps the
@@ -870,6 +875,19 @@ juice and coffee are ordinary products. If legally restricted products are ever
 sold, that belongs in their own category and purchase flow with whatever
 verification the law requires, not in front of the app.
 
+### What comes after it
+
+Getting Started and Skip are the end of the onboarding, not the end of the entry
+flow. The notification and location questions follow, asked by the same gate
+that decided which screen to show, once the website is on screen. See
+[Permission is asked on every launch](#permission-is-asked-on-every-launch-until-it-is-granted).
+
+This ordering is the point of putting them there. A first launch used to open
+with two system dialogs stacked on the onboarding, asking someone who had not
+read a single word about LyaiDeu whether it could interrupt them and where they
+were. Now they see the app, the site loads behind the question, and the answer
+is about something on screen.
+
 ## Notifications
 
 There are **two** notification systems in this app, and they do different jobs.
@@ -1057,13 +1075,36 @@ one.
 
 ### Permission is asked on every launch, until it is granted
 
-`main()` starts the SDK and asks for permissions, neither awaited: holding
-`runApp` until the user has answered a system dialog would leave the app showing
-nothing at all, not even a frame, for as long as they take to read it.
+`main()` starts the push SDK, not awaited: holding `runApp` until the SDK has
+configured itself would delay the site for a couple of platform round trips and
+gain nothing.
 
 ```dart
 unawaited(_startNotifications());
-unawaited(AppPermissions.requestOnLaunch());
+```
+
+The permissions are **not** asked from `main` any more. They go out from
+`AppEntryGate._askPermissions`, which is the one place the app allows itself to
+interrupt the user with a system dialog, and which fires only once the gate has
+settled on the website:
+
+* **First launch:** the user sees the onboarding first. Pressing Get Started or
+  Skip writes the flag, swaps in the WebView, and *then* — one frame later, so
+  the dialog can never land on top of the onboarding — asks. By then the site is
+  loading behind it, which is also a better answer to "may LyaiDeu interrupt
+  you" than a blank screen would have been.
+* **Any later launch:** there is no onboarding to wait for, so it asks as soon as
+  the website is on screen, exactly as it used to.
+
+The rule itself is unchanged, and that is the point: it is still asked on every
+launch until granted, because each launch builds a new gate and goes through
+this once. `adb`-verified by declining both prompts and relaunching — both are
+asked again.
+
+```dart
+WidgetsBinding.instance.addPostFrameCallback((_) {
+  unawaited(AppPermissions.requestOnLaunch());
+});
 ```
 
 This replaced a first-launch-only flag, which had a real failure mode behind it:
@@ -1294,6 +1335,12 @@ completing twice is harmless, and that a store which cannot be read answers
 onboarding, that finishing writes the flag *before* the website appears, that
 the WebView is not constructed until then and is then constructed exactly once,
 and that a later launch goes straight through.
+
+It also covers the permissions, which is where the ordering matters: that nothing
+is asked while the onboarding is on screen; that finishing asks, in order and
+never together, once the site is showing; that finishing twice does not ask
+twice; that a later launch still asks, so a refusal can be revisited; and that a
+native side which takes its time to answer does not hold the website up.
 
 `location_permission_test.dart` covers the origin policy, because that is where
 getting it wrong would actually hurt somebody: that the site's own origin is

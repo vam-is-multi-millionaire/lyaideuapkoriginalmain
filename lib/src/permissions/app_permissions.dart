@@ -151,6 +151,11 @@ abstract final class AppPermissions {
   /// arrive on top of each other, and the user answers one without ever seeing
   /// what the second was asking for.
   ///
+  /// Called from exactly one place — `AppEntryGate._askPermissions` — which is
+  /// the point where the app has finished deciding what to show and is about to
+  /// settle on the website. On a first launch that is after the onboarding has
+  /// been finished or skipped, so these dialogs never land on top of it.
+  ///
   /// Never throws. A failure on one permission must not stop the other from
   /// being asked, and neither must stop the app starting.
   static Future<void> requestOnLaunch() async {
