@@ -199,17 +199,50 @@ abstract final class OneSignalService {
   /// [OrderNotification.target] does for a notification the app posted itself, so
   /// both paths open the same page for the same row.
   ///
-  /// A link that is already absolute is returned unchanged by `resolve`, which
-  /// keeps this correct either way, and anything that still has no scheme is
-  /// refused rather than passed to a WebView that cannot use it.
+  /// ## Why every field is read, not just one
+  ///
+  /// A message can carry its link in several places and they are not
+  /// interchangeable, because they come from different parts of the OneSignal
+  /// dashboard and different senders:
+  ///
+  /// * `result.url` — the **URL** field on a dashboard message, the one a person
+  ///   fills in by hand. This is the one a manually sent promotion uses.
+  /// * `notification.launchUrl` — the same URL as the SDK resolved it.
+  /// * `additionalData['link']` — what this app's own server sends.
+  /// * `additionalData['url']` — a custom field a dashboard message may carry.
+  ///
+  /// Reading only the first would make taps work for messages this app sent and
+  /// silently do nothing for the ones an administrator composed by hand, which
+  /// looks exactly like the feature not working at all. They are tried in that
+  /// order and the first that resolves to something usable wins.
   static Uri? _linkOf(OSNotificationClickEvent event) {
-    final data = event.notification.additionalData;
-    if (data == null) return null;
-    final raw = data['link'];
-    final link = raw is String ? raw.trim() : '';
-    if (link.isEmpty) return null;
+    for (final link in _candidateLinks(event)) {
+      final resolved = Uri.parse(AppConfig.homeUrl).resolve(link);
+      if (resolved.hasScheme) return resolved;
+    }
+    return null;
+  }
 
-    final resolved = Uri.parse(AppConfig.homeUrl).resolve(link);
-    return resolved.hasScheme ? resolved : null;
+  /// Every link the tapped notification carries, most specific first.
+  ///
+  /// The `data` block is a free-form map, so every value is treated as
+  /// untrusted and coerced rather than cast.
+  static List<String> _candidateLinks(OSNotificationClickEvent event) {
+    final links = <String>[];
+
+    void add(Object? value) {
+      if (value is String && value.trim().isNotEmpty) {
+        links.add(value.trim());
+      }
+    }
+
+    add(event.result.url);
+    add(event.notification.launchUrl);
+    final data = event.notification.additionalData;
+    if (data != null) {
+      add(data['link']);
+      add(data['url']);
+    }
+    return links;
   }
 }

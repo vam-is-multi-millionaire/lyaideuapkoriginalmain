@@ -44,6 +44,68 @@ void main() {
     });
   });
 
+  // Decides whether a tapped push opens the app or a browser. This is not the
+  // same question as isExternal: inside the WebView an unknown host is already
+  // a dead end, but a push link to one has to reach the browser rather than be
+  // swallowed by a WebView that cannot render it.
+  group('LinkPolicy.isSite decides where a tapped push opens', () {
+    test('for pages of lyaideu.com, however they were typed', () {
+      for (final url in [
+        'https://lyaideu.com/orders?id=12',
+        'https://lyaideu.com/',
+        // A person filling in the URL field on the OneSignal dashboard far more
+        // often writes the bare domain than the canonical form.
+        'https://lyaideu.com',
+        'https://www.lyaideu.com/orders?id=12',
+        'http://lyaideu.com/orders?id=12',
+      ]) {
+        expect(LinkPolicy.isSite(Uri.parse(url)), isTrue, reason: url);
+      }
+    });
+
+    test('but not for a host that merely ends with the name', () {
+      // The dangerous one. An `endsWith('lyaideu.com')` would match all of
+      // these and hand a stranger's page to the customer's app to render.
+      for (final url in [
+        'https://notlyaideu.com/orders?id=1',
+        'https://lyaideu.com.example.org/',
+        'https://evil-lyaideu.com/',
+      ]) {
+        expect(LinkPolicy.isSite(Uri.parse(url)), isFalse, reason: url);
+      }
+    });
+
+    test('and not for anything that is not a web page', () {
+      // A push pointing at a dialler or a messenger is not a page to show, so
+      // it belongs to the operating system like any other external link.
+      for (final url in [
+        'tel:9779769955973',
+        'mailto:hello@lyaideu.com',
+        'whatsapp://send?text=hi',
+      ]) {
+        expect(LinkPolicy.isSite(Uri.parse(url)), isFalse, reason: url);
+      }
+    });
+
+    test('and not for an unrelated site a notification may link to', () {
+      expect(
+        LinkPolicy.isSite(Uri.parse('https://instagram.com/lyaideu.np')),
+        isFalse,
+      );
+      expect(
+        LinkPolicy.isSite(Uri.parse('https://example.org/promo')),
+        isFalse,
+      );
+    });
+
+    test('a subdomain of the site still counts as the site', () {
+      expect(
+        LinkPolicy.isSite(Uri.parse('https://shop.lyaideu.com/orders')),
+        isTrue,
+      );
+    });
+  });
+
   group('LinkPolicy.isExternal hands other apps to the operating system', () {
     test('for social and chat hosts, including their subdomains', () {
       for (final url in [

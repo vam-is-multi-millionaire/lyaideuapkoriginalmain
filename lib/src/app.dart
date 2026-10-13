@@ -9,6 +9,7 @@ import 'notifications/local_notifications.dart';
 import 'notifications/notification_center.dart';
 import 'notifications/one_signal_service.dart';
 import 'onboarding/onboarding_page.dart';
+import 'web/link_policy.dart';
 import 'web/web_view_page.dart';
 
 /// Root widget of the LyaiDeu app.
@@ -36,15 +37,28 @@ class _LyaideuAppState extends State<LyaideuApp> {
     super.initState();
     unawaited(LocalNotifications.initialize(onOpen: _center.open));
 
-    // A tap on a push notification is the same navigation as a tap on one the
-    // app posted itself, so it goes to the same [NotificationCenter.open]. That
-    // method holds the URL until the WebView attaches, which is what makes a
-    // cold start work: the notification is what launched the app, so the page
-    // it points at does not exist yet when the tap arrives.
+    // A tap on a push notification is routed by where its link belongs.
     //
-    // The SDK replays any click that landed before this listener was
-    // registered, so a tap that opened the app is not lost to a race.
-    OneSignalService.addClickListener(_center.open);
+    // A lyaiDeu page is the app: it opens inside the WebView, through
+    // [NotificationCenter.open], which holds the URL until the WebView attaches
+    // so that a cold start — the notification being what launched the app, so
+    // the page does not exist yet — still lands on the right screen.
+    //
+    // Anything else is none of the app's business and is handed to the operating
+    // system, exactly as the same link tapped inside a page would be. This
+    // matters because links can be typed into the OneSignal dashboard by hand,
+    // so a notification may point at Instagram or a blog post, and swallowing
+    // that into a WebView that cannot render it would be worse than opening it.
+    //
+    // AndroidManifest sets `com.onesignal.suppressLaunchURLs`, which is what
+    // stops OneSignal opening a browser before this code gets a say.
+    OneSignalService.addClickListener((url) {
+      if (LinkPolicy.isSite(url)) {
+        _center.open(url);
+      } else {
+        unawaited(LinkPolicy.openExternally(url));
+      }
+    });
   }
 
   @override

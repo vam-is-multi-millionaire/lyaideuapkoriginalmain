@@ -1025,22 +1025,65 @@ leaving a customer with nothing. Push is a shortcut, never the only path.
 
 #### Tapping a push opens the order, not just the app
 
-The server sends the site's own **relative** link — `orders?id=12`, exactly as
-the notifications table stores it. A relative Uri handed to the WebView's
-`loadRequest` resolves against nothing and quietly does nothing, which is why
-this has to be resolved rather than parsed:
+A link can reach a tapped notification in more than one place, and they are not
+interchangeable — they come from different fields of the OneSignal dashboard and
+from different senders:
+
+| Where it came from | Where the app reads it |
+|---|---|
+| **URL** field on a dashboard message | `result.url`, then `notification.launchUrl` |
+| This app's own server | `additionalData['link']` |
+| A custom field on a dashboard message | `additionalData['url']` |
+
+All four are tried, most specific first. Reading only the first would make taps
+work for the messages this app sends and silently do nothing for the ones an
+administrator composed by hand — which looks exactly like the feature not
+working at all.
+
+Every link is resolved against `AppConfig.homeUrl` before use:
 
 ```dart
 final resolved = Uri.parse(AppConfig.homeUrl).resolve(link);
 ```
 
-This is the same thing `OrderNotification.target` does for a notification the
-app posted itself, so both paths open the same page for the same row. A link that
-is already absolute passes through `resolve` unchanged.
+The server stores the site's own **relative** link (`orders?id=12`), and a
+relative Uri handed to `loadRequest` resolves against nothing and quietly does
+nothing. This is the same thing `OrderNotification.target` does, so both paths
+open the same page for the same row.
 
-The tap can also arrive before any page exists — a cold start from the lock
-screen is the ordinary case, not the corner one — so it goes to
-`NotificationCenter.open`, which holds the URL until the WebView attaches.
+Where it opens depends on where it points:
+
+* **lyaideu.com** → inside the app, through `NotificationCenter.open`, which
+  holds the URL until the WebView attaches. A cold start from the lock screen is
+  the ordinary case, not the corner one.
+* **anything else** → handed to the operating system, exactly as the same link
+  tapped inside a page would be. A notification may legitimately point at
+  Instagram or a blog post, and swallowing that into a WebView that cannot
+  render it would be worse than opening it.
+
+`LinkPolicy.isSite` answers that, and is deliberately narrower than
+`LinkPolicy.isExternal`: inside the WebView an unknown host is already a dead
+end, but a push link to one has to reach a browser. It requires a `.` before the
+domain, so `notlyaideu.com` and `lyaideu.com.example.org` are correctly treated
+as strangers.
+
+#### Why the manifest has `com.onesignal.suppressLaunchURLs`
+
+Left alone, the OneSignal SDK starts an intent for whatever URL a message
+carries, so a link to lyaideu.com opens the customer's **browser beside the
+app** instead of the app showing the page. That meta-data suppresses it so the
+tap reaches the app, which then decides where the link belongs.
+
+The trade-off is deliberate and worth knowing: if the OneSignal SDK ever fails
+to initialise — logged as `Push notifications could not be started` — a tapped
+link then opens nothing at all, where it would previously have opened a browser.
+The listener attaches as soon as the SDK is ready and the SDK buffers clicks
+until one exists, so the window is a fraction of a launch; but a silent SDK
+failure is now a silent dead tap rather than an unwanted browser tab.
+
+Only dashboard messages that set a **URL** are affected. This app's own order
+pushes carry the link in `data` and never had a launch URL for the SDK to open,
+which is why in-app taps already worked before this flag existed.
 
 #### What push does not do
 

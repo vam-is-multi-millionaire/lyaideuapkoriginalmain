@@ -102,6 +102,26 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+
+        <!-- Tells OneSignal's Android SDK NOT to open a tapped notification's
+             link itself.
+
+             Left to itself the SDK starts an intent for whatever URL the message
+             carries, which for a link to lyaideu.com means the customer's
+             browser opens the site beside the app instead of the app showing
+             the page. That is the difference between a notification that feels
+             native and one that feels like an advert.
+
+             With this set, the tap is handed to the app, which decides where it
+             belongs: a lyaideu.com page opens inside the WebView, and anything
+             else is passed to the operating system so a genuine external link
+             still opens in a browser. See `OneSignalService.addClickListener`.
+
+             Read by OneSignal through OSNotificationOpenAppSettings, which
+             looks this exact key up with getManifestMetaBoolean. -->
+        <meta-data
+            android:name="com.onesignal.suppressLaunchURLs"
+            android:value="true" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and
