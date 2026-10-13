@@ -982,26 +982,52 @@ arrive; they just do not carry the app's own sound and banner.
 
 When the app happens to be open, both paths see the same row. The server marks
 the row `pushed = 1` **only when OneSignal actually accepted the message**, and
-the app skips announcing any row that carries it.
+the app keeps its hands off any row that carries it.
 
-That flag is the whole design. It is not "we tried to push" — it is "the customer
-genuinely received this", so `pushed = 0` means the app's polling still owes them
-an alert. OneSignal being down, a bad key, or a customer with notifications
-blocked all degrade to exactly the behaviour the app has today, and never to
-silence.
+That covers two things, because there were two duplicates:
+
+* the **one-off alerts**, skipped in `_announce`;
+* the **ongoing banner**, which is taken *down* rather than merely not posted.
+  That matters more than it looks: it is undismissable and outlives the app, so
+  one posted before push caught up would sit in the shade forever beside the
+  push, still describing a stage the customer had already been told about.
+
+The banner returns **by itself** the moment a row arrives that push could not
+deliver, so a OneSignal outage puts the app back on its own two feet instead of
+leaving a customer with nothing. Push is a shortcut, never the only path.
+
+#### Tapping a push opens the order, not just the app
+
+The server sends the site's own **relative** link — `orders?id=12`, exactly as
+the notifications table stores it. A relative Uri handed to the WebView's
+`loadRequest` resolves against nothing and quietly does nothing, which is why
+this has to be resolved rather than parsed:
+
+```dart
+final resolved = Uri.parse(AppConfig.homeUrl).resolve(link);
+```
+
+This is the same thing `OrderNotification.target` does for a notification the
+app posted itself, so both paths open the same page for the same row. A link that
+is already absolute passes through `resolve` unchanged.
+
+The tap can also arrive before any page exists — a cold start from the lock
+screen is the ordinary case, not the corner one — so it goes to
+`NotificationCenter.open`, which holds the URL until the WebView attaches.
 
 #### What push does not do
 
-The **ongoing, undismissable** order notification is still driven by the app
-process. `ongoing: true` is a local flag `flutter_local_notifications` sets, and
-a OneSignal-delivered notification cannot carry it.
+The **ongoing, undismissable** order notification stands down whenever the push
+has actually delivered the step — see [No double notifications](#no-double-notifications).
+It still exists, and still comes back on its own for any row push could not
+deliver, but while push is working the customer sees one notification per order
+step rather than two.
 
-So with the app closed, a customer receives one ordinary notification per order
-step — which is the thing that was missing — and the persistent one-time banner
-reappears when they next open the app. Making that survive process death would
-mean the server replacing a notification on every step, which OneSignal supports
-but which trades an undismissable shade entry for a delivery that can arrive
-late or not at all.
+What push still cannot do is *replace* it: `ongoing: true` is a local flag
+`flutter_local_notifications` sets, and a OneSignal-delivered notification cannot
+carry it. So a customer who closes the app gets one ordinary notification per
+step, and the persistent undismissable banner returns when they next open the
+app.
 
 #### Testing it
 

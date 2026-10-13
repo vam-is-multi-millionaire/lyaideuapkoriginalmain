@@ -461,10 +461,35 @@ class NotificationCenter extends ChangeNotifier
   /// server says the order is delivered or cancelled. That last part is what
   /// makes an ongoing notification acceptable at all: it is undismissable, so
   /// its removal has to be automatic and truthful.
+  ///
+  /// ## When push is working, this stands down
+  ///
+  /// The server sends its own push for the same row, so maintaining this one as
+  /// well means the customer is told about one order step twice — which is the
+  /// complaint that produced this branch. `pushed` is the server's own word for
+  /// "the customer already has this", so the app takes its hands off.
+  ///
+  /// Taking it *down* rather than merely declining to post it matters: the
+  /// banner is undismissable and survives the app being closed, so one posted
+  /// before push caught up would sit there forever next to the push, describing
+  /// an order stage the customer had already been told about.
+  ///
+  /// This is a fallback, not a deletion. The moment a row arrives that push
+  /// could not deliver, `pushed` is false again and the banner returns by
+  /// itself, so a OneSignal outage puts the app back on its own two feet rather
+  /// than leaving a customer with no notification at all.
   Future<void> _syncOngoingNotification() async {
     final order = liveOrder;
 
     if (order == null) {
+      if (_ongoingSignature != null) {
+        _ongoingSignature = null;
+        await _presenter.clearOngoing();
+      }
+      return;
+    }
+
+    if (_pushAlreadyToldThem(order)) {
       if (_ongoingSignature != null) {
         _ongoingSignature = null;
         await _presenter.clearOngoing();
@@ -486,6 +511,18 @@ class NotificationCenter extends ChangeNotifier
       payload: order.target,
     );
   }
+
+  /// Whether the server's push has already delivered this order's newest step.
+  ///
+  /// Both conditions are required, and each rules out a way this could be wrong
+  /// in the direction that silences a customer:
+  ///
+  /// * the server must actually be able to push, so a deployment that has not
+  ///   uploaded `push_config.php` keeps its own notifications;
+  /// * and this very row must be one that went out, because a row whose push
+  ///   failed is exactly the row the app still owes an alert for.
+  bool _pushAlreadyToldThem(OrderNotification order) =>
+      (_feed?.pushEnabled ?? false) && order.wasPushed;
 
   /// Says once, in the log, that the server cannot send push.
   ///

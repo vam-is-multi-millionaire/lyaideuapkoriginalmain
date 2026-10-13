@@ -99,9 +99,7 @@ void main() {
     test('mark all read is refused and the server is never asked', () async {
       var askedServer = false;
       final center = NotificationCenter(
-        readFeed: _feeder([
-          _row(id: 1, orderId: 128, status: 'Preparing'),
-        ]),
+        readFeed: _feeder([_row(id: 1, orderId: 128, status: 'Preparing')]),
         markAllRead: () async {
           askedServer = true;
           return true;
@@ -120,9 +118,7 @@ void main() {
     test('marking a single row read is refused too', () async {
       var askedServer = false;
       final center = NotificationCenter(
-        readFeed: _feeder([
-          _row(id: 1, orderId: 128, status: 'Preparing'),
-        ]),
+        readFeed: _feeder([_row(id: 1, orderId: 128, status: 'Preparing')]),
         markRead: (_) async {
           askedServer = true;
           return true;
@@ -162,12 +158,7 @@ void main() {
       var marked = 0;
       final center = NotificationCenter(
         readFeed: () async => _feed([
-          _row(
-            id: 1,
-            orderId: 128,
-            status: status,
-            message: 'Order #$status',
-          ),
+          _row(id: 1, orderId: 128, status: status, message: 'Order #$status'),
         ]),
         markAllRead: () async {
           marked++;
@@ -205,7 +196,10 @@ void main() {
 
       expect(presenter.ongoing, hasLength(1));
       expect(presenter.ongoing.single, contains('Order #128'));
-      expect(presenter.ongoing.single, contains('https://lyaideu.com/orders?id=128'));
+      expect(
+        presenter.ongoing.single,
+        contains('https://lyaideu.com/orders?id=128'),
+      );
     });
 
     test('it is rewritten, not stacked, as the order advances', () async {
@@ -258,9 +252,8 @@ void main() {
       final presenter = FakePresenter();
       var status = 'Out for delivery';
       final center = NotificationCenter(
-        readFeed: () async => _feed([
-          _row(id: 1, orderId: 128, status: status, message: 'step'),
-        ]),
+        readFeed: () async =>
+            _feed([_row(id: 1, orderId: 128, status: status, message: 'step')]),
         presenter: presenter,
       );
       addTearDown(center.dispose);
@@ -277,35 +270,36 @@ void main() {
       expect(center.isLocked, isFalse);
     });
 
-    test('a delivery gets its own confirmation on top of being cleared', () async {
-      final presenter = FakePresenter();
-      final center = NotificationCenter(
-        readFeed: _feeder([
-          _row(
-            id: 9,
-            orderId: 128,
-            status: 'Delivered',
-            message: 'Your order #128 was delivered by Ram. Enjoy!',
-          ),
-        ]),
-        presenter: presenter,
-      );
-      addTearDown(center.dispose);
+    test(
+      'a delivery gets its own confirmation on top of being cleared',
+      () async {
+        final presenter = FakePresenter();
+        final center = NotificationCenter(
+          readFeed: _feeder([
+            _row(
+              id: 9,
+              orderId: 128,
+              status: 'Delivered',
+              message: 'Your order #128 was delivered by Ram. Enjoy!',
+            ),
+          ]),
+          presenter: presenter,
+        );
+        addTearDown(center.dispose);
 
-      await center.refresh();
-      await _settle();
+        await center.refresh();
+        await _settle();
 
-      expect(presenter.once, hasLength(1));
-      expect(presenter.once.single, contains('delivered'));
-      expect(presenter.once.single, contains('celebrate'));
-    });
+        expect(presenter.once, hasLength(1));
+        expect(presenter.once.single, contains('delivered'));
+        expect(presenter.once.single, contains('celebrate'));
+      },
+    );
 
     test('steps of a live order do not also raise a one-off alert', () async {
       final presenter = FakePresenter();
       final center = NotificationCenter(
-        readFeed: _feeder([
-          _row(id: 1, orderId: 128, status: 'Preparing'),
-        ]),
+        readFeed: _feeder([_row(id: 1, orderId: 128, status: 'Preparing')]),
         presenter: presenter,
       );
       addTearDown(center.dispose);
@@ -339,16 +333,19 @@ void main() {
       expect(center.liveOrder, isNull);
     });
 
-    test('a status the app has never heard of does not lock the feed', () async {
-      final center = _center([
-        _row(id: 1, orderId: 128, status: 'Quantum Entangled'),
-      ]);
-      addTearDown(center.dispose);
+    test(
+      'a status the app has never heard of does not lock the feed',
+      () async {
+        final center = _center([
+          _row(id: 1, orderId: 128, status: 'Quantum Entangled'),
+        ]);
+        addTearDown(center.dispose);
 
-      await center.refresh();
+        await center.refresh();
 
-      expect(center.isLocked, isFalse);
-    });
+        expect(center.isLocked, isFalse);
+      },
+    );
   });
 
   group('a failed read never disturbs a live delivery', () {
@@ -377,81 +374,100 @@ void main() {
   });
 
   group('the app polls before anyone has signed in', () {
-    test('signing in does not announce every row the account ever had', () async {
-      // The ordinary first run: the app opens signed out, the feed is empty, and
-      // nothing has been seen. The moment the user signs in, the server hands
-      // back their whole history. Announcing all of it would fire one
-      // notification per row from the past month, which is what the first
-      // version of this app did.
-      final presenter = FakePresenter();
-      final old = DateTime.now().subtract(const Duration(days: 3));
-      var signedIn = false;
+    test(
+      'signing in does not announce every row the account ever had',
+      () async {
+        // The ordinary first run: the app opens signed out, the feed is empty, and
+        // nothing has been seen. The moment the user signs in, the server hands
+        // back their whole history. Announcing all of it would fire one
+        // notification per row from the past month, which is what the first
+        // version of this app did.
+        final presenter = FakePresenter();
+        final old = DateTime.now().subtract(const Duration(days: 3));
+        var signedIn = false;
 
-      final center = NotificationCenter(
-        readFeed: () async => signedIn
-            ? _feed([
-                _row(id: 5, orderId: 128, status: 'Delivered', createdAt: old),
-                _row(id: 4, orderId: 90, status: 'Delivered', createdAt: old),
-                _row(id: 3, orderId: 51, status: 'Delivered', createdAt: old),
-              ])
-            : _feed(const <OrderNotification>[]),
-        presenter: presenter,
-      );
-      addTearDown(center.dispose);
+        final center = NotificationCenter(
+          readFeed: () async => signedIn
+              ? _feed([
+                  _row(
+                    id: 5,
+                    orderId: 128,
+                    status: 'Delivered',
+                    createdAt: old,
+                  ),
+                  _row(id: 4, orderId: 90, status: 'Delivered', createdAt: old),
+                  _row(id: 3, orderId: 51, status: 'Delivered', createdAt: old),
+                ])
+              : _feed(const <OrderNotification>[]),
+          presenter: presenter,
+        );
+        addTearDown(center.dispose);
 
-      await center.refresh();
-      signedIn = true;
-      await center.refresh();
-      await _settle();
+        await center.refresh();
+        signedIn = true;
+        await center.refresh();
+        await _settle();
 
-      expect(presenter.once, isEmpty, reason: 'history is not news');
-      // They are still counted as unread. Only the alert is withheld.
-      expect(center.unread, 3);
-    });
+        expect(presenter.once, isEmpty, reason: 'history is not news');
+        // They are still counted as unread. Only the alert is withheld.
+        expect(center.unread, 3);
+      },
+    );
 
-    test('a row from the last minute still alerts, even on that first poll', () async {
-      final presenter = FakePresenter();
-      var signedIn = false;
-      final center = NotificationCenter(
-        readFeed: () async => signedIn
-            ? _feed([_row(id: 5, orderId: 128, status: 'Delivered')])
-            : _feed(const <OrderNotification>[]),
-        presenter: presenter,
-      );
-      addTearDown(center.dispose);
+    test(
+      'a row from the last minute still alerts, even on that first poll',
+      () async {
+        final presenter = FakePresenter();
+        var signedIn = false;
+        final center = NotificationCenter(
+          readFeed: () async => signedIn
+              ? _feed([_row(id: 5, orderId: 128, status: 'Delivered')])
+              : _feed(const <OrderNotification>[]),
+          presenter: presenter,
+        );
+        addTearDown(center.dispose);
 
-      await center.refresh();
-      signedIn = true;
-      await center.refresh();
-      await _settle();
+        await center.refresh();
+        signedIn = true;
+        await center.refresh();
+        await _settle();
 
-      // A row written seconds ago is news even if this is the first poll that
-      // has ever seen anything.
-      expect(presenter.once, hasLength(1));
-    });
+        // A row written seconds ago is news even if this is the first poll that
+        // has ever seen anything.
+        expect(presenter.once, hasLength(1));
+      },
+    );
 
-    test('switching accounts does not announce the other account either', () async {
-      final presenter = FakePresenter();
-      final old = DateTime.now().subtract(const Duration(days: 2));
-      var account = 0;
+    test(
+      'switching accounts does not announce the other account either',
+      () async {
+        final presenter = FakePresenter();
+        final old = DateTime.now().subtract(const Duration(days: 2));
+        var account = 0;
 
-      final center = NotificationCenter(
-        readFeed: () async => account == 0
-            ? _feed(const <OrderNotification>[])
-            : _feed([
-                _row(id: 77, orderId: 500, status: 'Delivered', createdAt: old),
-              ]),
-        presenter: presenter,
-      );
-      addTearDown(center.dispose);
+        final center = NotificationCenter(
+          readFeed: () async => account == 0
+              ? _feed(const <OrderNotification>[])
+              : _feed([
+                  _row(
+                    id: 77,
+                    orderId: 500,
+                    status: 'Delivered',
+                    createdAt: old,
+                  ),
+                ]),
+          presenter: presenter,
+        );
+        addTearDown(center.dispose);
 
-      await center.refresh();
-      account = 1;
-      await center.refresh();
-      await _settle();
+        await center.refresh();
+        account = 1;
+        await center.refresh();
+        await _settle();
 
-      expect(presenter.once, isEmpty);
-    });
+        expect(presenter.once, isEmpty);
+      },
+    );
 
     test('signing out takes the undismissable notification down', () async {
       // An ongoing notification is not dismissable by the user, so if a sign-out
@@ -485,12 +501,7 @@ void main() {
         NotificationCenter.liveOrderWindow + const Duration(minutes: 1),
       );
       final center = _center([
-        _row(
-          id: 1,
-          orderId: 128,
-          status: 'Out for delivery',
-          createdAt: stale,
-        ),
+        _row(id: 1, orderId: 128, status: 'Out for delivery', createdAt: stale),
       ]);
       addTearDown(center.dispose);
 
@@ -499,42 +510,48 @@ void main() {
       expect(center.isLocked, isFalse);
     });
 
-    test('a slow delivery is not cut off, because every step resets it', () async {
-      final recent = DateTime.now().subtract(const Duration(hours: 23));
-      final center = _center([
-        _row(
-          id: 2,
-          orderId: 128,
-          status: 'Out for delivery',
-          createdAt: recent,
-        ),
-      ]);
-      addTearDown(center.dispose);
+    test(
+      'a slow delivery is not cut off, because every step resets it',
+      () async {
+        final recent = DateTime.now().subtract(const Duration(hours: 23));
+        final center = _center([
+          _row(
+            id: 2,
+            orderId: 128,
+            status: 'Out for delivery',
+            createdAt: recent,
+          ),
+        ]);
+        addTearDown(center.dispose);
 
-      await center.refresh();
+        await center.refresh();
 
-      expect(center.isLocked, isTrue);
-    });
+        expect(center.isLocked, isTrue);
+      },
+    );
   });
 
   group('more than one order on the go', () {
-    test('a moving order keeps the lock even if another has gone quiet', () async {
-      // The quiet one is old; the moving one is current. Releasing the lock here
-      // would drop the live banner out from under the order actually being
-      // tracked.
-      final quiet = DateTime.now().subtract(const Duration(hours: 20));
-      final now = DateTime.now();
-      final center = _center([
-        _row(id: 1, orderId: 128, status: 'Out for delivery', createdAt: now),
-        _row(id: 2, orderId: 129, status: 'Preparing', createdAt: quiet),
-      ]);
-      addTearDown(center.dispose);
+    test(
+      'a moving order keeps the lock even if another has gone quiet',
+      () async {
+        // The quiet one is old; the moving one is current. Releasing the lock here
+        // would drop the live banner out from under the order actually being
+        // tracked.
+        final quiet = DateTime.now().subtract(const Duration(hours: 20));
+        final now = DateTime.now();
+        final center = _center([
+          _row(id: 1, orderId: 128, status: 'Out for delivery', createdAt: now),
+          _row(id: 2, orderId: 129, status: 'Preparing', createdAt: quiet),
+        ]);
+        addTearDown(center.dispose);
 
-      await center.refresh();
+        await center.refresh();
 
-      expect(center.isLocked, isTrue);
-      expect(center.liveOrder?.orderId, 128);
-    });
+        expect(center.isLocked, isTrue);
+        expect(center.liveOrder?.orderId, 128);
+      },
+    );
   });
 
   group('tapping a notification opens the right page', () {
@@ -563,85 +580,188 @@ void main() {
       expect(opened, hasLength(1));
       expect(opened.single.queryParameters['id'], '7');
     });
+  });
 
-    // The server marks a row `pushed` only once OneSignal has actually accepted
-    // it. Polling sees the same row a moment later and must keep its hands off
-    // it, or a customer whose app happens to be open reads every order step
-    // twice.
-    group('rows the server already pushed', () {
-      test('are not announced a second time', () async {
-        final presenter = FakePresenter();
-        final center = NotificationCenter(
-          readFeed: _feeder([
-            _row(
-              id: 91,
-              message: 'Rider Ravi is on the way',
-              wasPushed: true,
-            ),
-          ]),
-          markAllRead: () async => true,
-          markRead: (_) async => true,
-          presenter: presenter,
-        );
-        addTearDown(center.dispose);
+  // The server marks a row `pushed` only once OneSignal has actually accepted
+  // it. Polling sees the same row a moment later and must keep its hands off it,
+  // or a customer whose app happens to be open reads every order step twice.
+  group('rows the server already pushed', () {
+    test('are not announced a second time', () async {
+      final presenter = FakePresenter();
+      final center = NotificationCenter(
+        readFeed: _feeder([
+          _row(id: 91, message: 'Rider Ravi is on the way', wasPushed: true),
+        ]),
+        markAllRead: () async => true,
+        markRead: (_) async => true,
+        presenter: presenter,
+      );
+      addTearDown(center.dispose);
 
-        await center.start();
+      await center.start();
 
-        expect(presenter.once, isEmpty);
-      });
+      expect(presenter.once, isEmpty);
+    });
 
-      test('still count towards the badge, being unread', () async {
-        final presenter = FakePresenter();
-        final center = NotificationCenter(
-          readFeed: _feeder([
-            _row(id: 91, message: 'Pushed', wasPushed: true),
-            _row(id: 90, message: 'Older', isRead: true),
-          ]),
-          markAllRead: () async => true,
-          markRead: (_) async => true,
-          presenter: presenter,
-        );
-        addTearDown(center.dispose);
+    test('still count towards the badge, being unread', () async {
+      final presenter = FakePresenter();
+      final center = NotificationCenter(
+        readFeed: _feeder([
+          _row(id: 91, message: 'Pushed', wasPushed: true),
+          _row(id: 90, message: 'Older', isRead: true),
+        ]),
+        markAllRead: () async => true,
+        markRead: (_) async => true,
+        presenter: presenter,
+      );
+      addTearDown(center.dispose);
 
-        await center.start();
+      await center.start();
 
-        expect(presenter.once, isEmpty);
-        expect(center.unread, 1);
-        expect(center.feed!.items, hasLength(2));
-      });
+      expect(presenter.once, isEmpty);
+      expect(center.unread, 1);
+      expect(center.feed!.items, hasLength(2));
+    });
 
-      // The other half of the rule: `pushed` means the send was accepted, not
-      // that it was attempted. A failed push leaves the row at 0 so polling
-      // still alerts, which is the whole reason the flag is worth reading.
-      test('an unpushed row is announced exactly as before', () async {
-        final presenter = FakePresenter();
-        final center = NotificationCenter(
-          readFeed: _feeder([
-            _row(id: 91, message: 'Push failed, so poll'),
-          ]),
-          markAllRead: () async => true,
-          markRead: (_) async => true,
-          presenter: presenter,
-        );
-        addTearDown(center.dispose);
+    // The other half of the rule: `pushed` means the send was accepted, not
+    // that it was attempted. A failed push leaves the row at 0 so polling
+    // still alerts, which is the whole reason the flag is worth reading.
+    test('an unpushed row is announced exactly as before', () async {
+      final presenter = FakePresenter();
+      final center = NotificationCenter(
+        readFeed: _feeder([_row(id: 91, message: 'Push failed, so poll')]),
+        markAllRead: () async => true,
+        markRead: (_) async => true,
+        presenter: presenter,
+      );
+      addTearDown(center.dispose);
 
-        await center.start();
+      await center.start();
 
-        expect(presenter.once, hasLength(1));
-        expect(presenter.once.single, contains('Push failed, so poll'));
-      });
+      expect(presenter.once, hasLength(1));
+      expect(presenter.once.single, contains('Push failed, so poll'));
+    });
+  });
+
+  // The ongoing banner is posted for every step of an order in flight, so it
+  // collides with the server's push for exactly the same rows. It is also
+  // undismissable and outlives the app, so a duplicate cannot be tidied away
+  // later — it has to never be posted.
+  group('the ongoing banner while push is working', () {
+    NotificationCenter centre(
+      List<OrderNotification> items,
+      FakePresenter presenter, {
+      bool pushEnabled = true,
+    }) => NotificationCenter(
+      readFeed: () async => NotificationFeed(
+        items: items,
+        unread: items.where((i) => !i.isRead).length,
+        reportsOrderStatus: items.any((i) => i.orderStatus.isNotEmpty),
+        userId: 128,
+        pushEnabled: pushEnabled,
+        pushProblem: '',
+      ),
+      markAllRead: () async => true,
+      markRead: (_) async => true,
+      presenter: presenter,
+    );
+
+    test('is not posted when the push already delivered the step', () async {
+      final presenter = FakePresenter();
+      final center = centre([
+        _row(id: 91, orderId: 12, status: 'Out for delivery', wasPushed: true),
+      ], presenter);
+      addTearDown(center.dispose);
+
+      await center.start();
+
+      expect(presenter.ongoing, isEmpty);
+      expect(presenter.cleared, isEmpty);
+    });
+
+    test('comes back on its own when a step could not be pushed', () async {
+      final presenter = FakePresenter();
+      final center = centre([
+        _row(id: 91, orderId: 12, status: 'Out for delivery'),
+      ], presenter);
+      addTearDown(center.dispose);
+
+      await center.start();
+
+      expect(presenter.ongoing, hasLength(1));
+      // The banner is titled from the stage's short label, not the raw status.
+      expect(presenter.ongoing.single, contains('On the way'));
+    });
+
+    test('comes back on its own when the server cannot push at all', () async {
+      // A deployment with no push_config.php must behave exactly as it did
+      // before push existed, or upgrading the server would silence a customer.
+      final presenter = FakePresenter();
+      final center = centre(
+        [
+          _row(
+            id: 91,
+            orderId: 12,
+            status: 'Out for delivery',
+            wasPushed: true,
+          ),
+        ],
+        presenter,
+        pushEnabled: false,
+      );
+      addTearDown(center.dispose);
+
+      await center.start();
+
+      expect(presenter.ongoing, hasLength(1));
+    });
+
+    test('is taken down when push starts covering the order', () async {
+      // The app may have posted the banner before push caught up. It is
+      // undismissable, so declining to post it again would leave it sitting
+      // there next to the push for good.
+      final presenter = FakePresenter();
+      final live = _row(id: 90, orderId: 12, status: 'Preparing');
+      final pushed = _row(
+        id: 91,
+        orderId: 12,
+        status: 'Out for delivery',
+        wasPushed: true,
+      );
+      var feed = <OrderNotification>[live];
+      final center = NotificationCenter(
+        readFeed: () async => NotificationFeed(
+          items: feed,
+          unread: 2,
+          reportsOrderStatus: true,
+          userId: 128,
+          pushEnabled: true,
+          pushProblem: '',
+        ),
+        markAllRead: () async => true,
+        markRead: (_) async => true,
+        presenter: presenter,
+      );
+      addTearDown(center.dispose);
+
+      await center.start();
+      expect(presenter.ongoing, hasLength(1));
+
+      feed = <OrderNotification>[pushed, live];
+      await center.refresh();
+
+      expect(presenter.cleared, contains('cleared'));
     });
   });
 }
 
 /// A centre whose feed never changes and that never posts for real.
-NotificationCenter _center(List<OrderNotification> items) =>
-    NotificationCenter(
-      readFeed: _feeder(items),
-      markAllRead: () async => true,
-      markRead: (_) async => true,
-      presenter: FakePresenter(),
-    );
+NotificationCenter _center(List<OrderNotification> items) => NotificationCenter(
+  readFeed: _feeder(items),
+  markAllRead: () async => true,
+  markRead: (_) async => true,
+  presenter: FakePresenter(),
+);
 
 Future<NotificationFeed?> Function() _feeder(List<OrderNotification> items) =>
     () async => _feed(items);
@@ -676,4 +796,5 @@ OrderNotification _row({
 
 /// Lets the fire-and-forget notifications actually land.
 Future<void> _settle() =>
-    Future<void>.delayed(Duration.zero).then((_) => Future<void>.delayed(Duration.zero));
+    Future<void>.delayed(Duration.zero)
+        .then((_) => Future<void>.delayed(Duration.zero));

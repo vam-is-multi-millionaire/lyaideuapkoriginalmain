@@ -176,25 +176,40 @@ abstract final class OneSignalService {
     _clickListenerAttached = true;
 
     OneSignal.Notifications.addClickListener((OSNotificationClickEvent event) {
-      final link = _linkOf(event);
-      if (link == null) return;
-      final url = Uri.tryParse(link);
+      final url = _linkOf(event);
       if (url == null) return;
-      debugPrint('Push notification tapped: $link');
+      debugPrint('Push notification tapped: $url');
       onOpen(url);
     });
   }
 
-  /// The site link carried by a tapped push, or `null` when there is none.
+  /// The address a tapped push should open, or `null` when it carries none.
   ///
-  /// The server sends the site's own relative link — `orders?id=12` — and the
-  /// `data` block is a free-form map, so every value is treated as untrusted
-  /// and coerced rather than cast.
-  static String? _linkOf(OSNotificationClickEvent event) {
+  /// ## Why this resolves instead of parsing
+  ///
+  /// The server sends the site's own **relative** link — `orders?id=12`, exactly
+  /// as it is stored in the `notifications` table — because that is what the
+  /// website's own bell uses and there is no reason for the two to differ.
+  ///
+  /// But a relative Uri handed straight to the WebView's `loadRequest` resolves
+  /// against nothing, and the navigation quietly does nothing. That is precisely
+  /// the bug this method exists to prevent: tapping a push opened the app and
+  /// then sat on the home page, looking for all the world like a link that was
+  /// not there. Resolving against [AppConfig.homeUrl] is the same thing
+  /// [OrderNotification.target] does for a notification the app posted itself, so
+  /// both paths open the same page for the same row.
+  ///
+  /// A link that is already absolute is returned unchanged by `resolve`, which
+  /// keeps this correct either way, and anything that still has no scheme is
+  /// refused rather than passed to a WebView that cannot use it.
+  static Uri? _linkOf(OSNotificationClickEvent event) {
     final data = event.notification.additionalData;
     if (data == null) return null;
     final raw = data['link'];
     final link = raw is String ? raw.trim() : '';
-    return link.isEmpty ? null : link;
+    if (link.isEmpty) return null;
+
+    final resolved = Uri.parse(AppConfig.homeUrl).resolve(link);
+    return resolved.hasScheme ? resolved : null;
   }
 }
