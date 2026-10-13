@@ -24,7 +24,7 @@ no bottom tabs, no progress bar and no other chrome of its own.
 | Text selection | Off on the page body, kept working in form fields — see [App-like behaviour](#app-like-behaviour) |
 | Loading indicator | None. The app draws no progress bar; the page loads against the white surface — see [Chrome](#chrome) |
 | Back button | Goes back through the WebView history; on the home page it asks before closing — see [The back button](#the-back-button) |
-| Push notifications | OneSignal, carrying the LyaiDeu road logo — see [Notifications](#notifications) and [Branding](#branding) |
+| Push notifications | OneSignal, carrying the LyaiDeu road logo. Order updates arrive even with the app closed — see [Notifications](#notifications) and [Branding](#branding) |
 | Offline / network errors | Full screen "No connection" view with a Retry button |
 | External links | `tel:`, `mailto:`, social and chat links open in the matching app; everything else stays in the WebView |
 | File / image upload | Native Storage Access Framework picker behind a `MethodChannel` |
@@ -896,8 +896,124 @@ customer their order moved.
 
 | | What it is | What delivers it |
 |---|---|---|
-| **Push (below)** | OneSignal SDK, wired and ready | Nothing yet — lyaideu.com never calls the OneSignal API |
+| **Push** | OneSignal SDK | lyaideu.com, calling OneSignal when an order moves |
 | **Live order feed** | The website's own `notifications` table | The app, polling it every 5 seconds |
+
+### Why there are two, and which one you actually receive
+
+The feed is what the app *shows*. Push is what *reaches* you when the app is
+closed. They are not alternatives, and neither replaces the other.
+
+The app is a WebView. Its notification logic is Dart running inside the app
+process, polling `api/notifications.php` every five seconds. **Swipe the app out
+of your recent apps and Android kills the process — the polling stops, so
+nothing is posted.** Reopen it, the first poll finds the rows it missed, and they
+appear. That is not a bug in the notification code; it is the consequence of the
+trigger living in the process that the swipe destroys.
+
+Push is the part that survives that. It is delivered by Google's servers (FCM)
+to a device with no app process running, which is the only thing that can do it.
+
+Together they cover each other:
+
+* **App closed** — push delivers. The user is told within a moment.
+* **App open** — either path delivers, but never both. See "No double
+  notifications" below.
+
+#### How a push reaches the right person
+
+The app never has a login of its own; it signs in on lyaideu.com inside the
+WebView. So the identity it hands to OneSignal is the account id the server
+already knows, taken from the very session the feed was read with:
+
+1. `api/notifications.php` returns `user_id` alongside `unread` and `items` —
+   the same identity the caller already proved by holding the session cookie, so
+   it exposes nothing that was not already being served to that browser.
+2. The app calls `OneSignal.login('user_128')` on every successful poll.
+3. `lyaideu_notify()` sends to `include_aliases: { external_id: ["user_128"] }`.
+
+Both sides derive that string the same way — `user_` plus the numeric account id
+— from `lyaideu_push_external_id()` on the server and `OneSignalService.externalIdFor()`
+in the app. **If they ever diverge, customers silently stop receiving pushes and
+nothing reports an error**, which is why the format lives in exactly one place on
+each side.
+
+Sign-out reports `user_id: 0`, and the app calls `OneSignal.logout()`. Without
+that, a shared phone would keep announcing the previous customer's deliveries.
+
+#### Uploading the server side
+
+Two files change, and both are safe to upload in any order:
+
+| File | Change |
+|---|---|
+| `site_config.php` | `lyaideu_notify()` sends the push; adds the `pushed` column |
+| `api/notifications.php` | returns `user_id` and `pushed` |
+| `push_config.php` | **new, gitignored** — holds the REST API key |
+
+`push_config.php` is gitignored because the key in it is a live credential. Note
+that `sms_config.php` and `google_config.php` hold real secrets and are *not*
+gitignored; they are committed. Worth fixing separately.
+
+`push_config.php` is loaded lazily and behind a `defined()` check, so a
+deployment that has not uploaded it yet behaves exactly as it did before push
+existed, rather than fataling on every order update.
+
+#### One one-time step in the OneSignal dashboard
+
+Push naming the channel `lyaideu_order_updates` is **rejected** until that
+channel exists in the dashboard — OneSignal only accepts a channel id it knows.
+The channels API that would let the server create it returns 404 for this key.
+
+So `lyaideu_push_send()` asks for the channel, and on that one specific error
+retries once without it. Push works from the moment the files are uploaded, and
+once the channel exists the retry stops being taken and every push lands on the
+app's own max-importance, heads-up channel with the sound users already know.
+
+To create it: OneSignal dashboard → **Messaging → Channels → Add Channel**, id
+`lyaideu_order_updates`, importance **High** / user-visible name *Order updates*.
+It must match `ONESIGNAL_ANDROID_CHANNEL` in `push_config.php` and
+`LocalNotifications.orderChannelId` in the app.
+
+Until then, pushes land on OneSignal's default channel instead. They still
+arrive; they just do not carry the app's own sound and banner.
+
+#### No double notifications
+
+When the app happens to be open, both paths see the same row. The server marks
+the row `pushed = 1` **only when OneSignal actually accepted the message**, and
+the app skips announcing any row that carries it.
+
+That flag is the whole design. It is not "we tried to push" — it is "the customer
+genuinely received this", so `pushed = 0` means the app's polling still owes them
+an alert. OneSignal being down, a bad key, or a customer with notifications
+blocked all degrade to exactly the behaviour the app has today, and never to
+silence.
+
+#### What push does not do
+
+The **ongoing, undismissable** order notification is still driven by the app
+process. `ongoing: true` is a local flag `flutter_local_notifications` sets, and
+a OneSignal-delivered notification cannot carry it.
+
+So with the app closed, a customer receives one ordinary notification per order
+step — which is the thing that was missing — and the persistent one-time banner
+reappears when they next open the app. Making that survive process death would
+mean the server replacing a notification on every step, which OneSignal supports
+but which trades an undismissable shade entry for a delivery that can arrive
+late or not at all.
+
+#### Testing it
+
+A push is only really tested by the app being closed:
+
+1. Sign in, place an order.
+2. Swipe the app out of your recent apps.
+3. Move the order on from the vendor or rider dashboard.
+4. The notification should arrive on a phone that is not running the app.
+
+If it does not, read `error_log` for `[push]` lines — every rejection is logged
+with OneSignal's own response, so the cause is legible rather than a guess.
 
 ### Live order notifications
 
@@ -1290,15 +1406,14 @@ message that already names an icon will keep using it.
   iOS folder is still an untouched template, so the Notification Service
   Extension, its App Group and push entitlements are not set up — see
   [Notifications](#notifications).
-* **Live order notifications stop when the app does.** They are a poll of the
-  website's feed, not a push, so a phone whose app has been force-stopped gets
-  nothing until the app is opened again. Closing that gap means a server-side
-  OneSignal call in lyaideu.com's `lyaideu_notify()` — see
-  [Live order notifications](#live-order-notifications).
-* **`api/notifications.php` on lyaideu.com must be updated before the app is
-  shipped.** Until it is, the app still shows one-off alerts, but the
-  undismissable live notification and the "cannot clear until delivered" lock stay
-  inactive. See [Live order notifications](#live-order-notifications).
+* **Push closes the gap that polling could not.** Order updates reach a phone
+  whose app has been swiped away, because lyaideu.com sends them through
+  OneSignal. The *ongoing undismissable* notification is still app-process driven
+  and still stops with the app — see [What push does not do](#what-push-does-not-do).
+* **`push_config.php`, `site_config.php` and `api/notifications.php` on
+  lyaideu.com must be uploaded before the app is shipped.** The first is
+  gitignored and has to be uploaded by hand. Without them the app behaves exactly
+  as it always has: polling only, no push. See [Notifications](#notifications).
 
 ## Tests
 

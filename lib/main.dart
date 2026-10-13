@@ -27,8 +27,9 @@ void main() {
   // `OneSignal.initialize` returns once the SDK has been configured locally — a
   // couple of platform channel round trips — and the device registers with
   // OneSignal's own servers afterwards, so awaiting it would delay the site for
-  // that much and gain nothing. OneSignal sends no messages today anyway;
-  // lyaideu.com never calls its API. See README.
+  // that much and gain nothing. Nothing here is awaited for that reason, which
+  // is also why the tap listener in `app.dart` may register before this has
+  // finished; `OneSignalService` holds the handler until the SDK is ready.
   //
   // Failures are logged rather than thrown: push notifications are not what
   // this app is, and a failure must not stop the WebView from loading

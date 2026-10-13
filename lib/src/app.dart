@@ -7,6 +7,7 @@ import 'app_entry_gate.dart';
 import 'app_theme.dart';
 import 'notifications/local_notifications.dart';
 import 'notifications/notification_center.dart';
+import 'notifications/one_signal_service.dart';
 import 'onboarding/onboarding_page.dart';
 import 'web/web_view_page.dart';
 
@@ -34,6 +35,16 @@ class _LyaideuAppState extends State<LyaideuApp> {
   void initState() {
     super.initState();
     unawaited(LocalNotifications.initialize(onOpen: _center.open));
+
+    // A tap on a push notification is the same navigation as a tap on one the
+    // app posted itself, so it goes to the same [NotificationCenter.open]. That
+    // method holds the URL until the WebView attaches, which is what makes a
+    // cold start work: the notification is what launched the app, so the page
+    // it points at does not exist yet when the tap arrives.
+    //
+    // The SDK replays any click that landed before this listener was
+    // registered, so a tap that opened the app is not lost to a race.
+    OneSignalService.addClickListener(_center.open);
   }
 
   @override

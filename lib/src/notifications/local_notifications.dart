@@ -13,12 +13,20 @@ import 'order_notification.dart';
 ///
 /// ## Why this exists at all
 ///
-/// `onesignal_flutter` is in the app, but lyaideu.com never calls the OneSignal
-/// API — nothing on the server can send a push. The website's live updates are
-/// a database feed that `js/notify.js` polls every five seconds, so that is
-/// what the app polls too, and this is what turns each new row into something
-/// the operating system shows the user. Push from OneSignal would need a server
-/// side change and would still have to be reconciled with this feed.
+/// `onesignal_flutter` in the app and the OneSignal call in lyaideu.com's
+/// `lyaideu_notify()` are two halves of one system: the server sends the push,
+/// and this is the half that has to keep working when the push has already been
+/// delivered — the ongoing banner, the lock until delivered, and the alerts for
+/// any order step whose push did not go out. The feed is polled every five
+/// seconds and turned into what the operating system shows the user.
+///
+/// The two cover for each other rather than either being trusted alone: a row
+/// the server managed to push carries `pushed` and is left alone here, and a row
+/// it could not push is announced exactly as before.
+///
+/// Push is what survives the app being swiped out of recent apps. This polling
+/// does not — it lives in the app process, so it stops the moment Android kills
+/// that. See README.
 ///
 /// ## Why it is an interface
 ///
@@ -52,12 +60,20 @@ abstract class LocalNotificationPresenter {
 ///
 /// ## Why this exists at all
 ///
-/// `onesignal_flutter` is in the app, but lyaideu.com never calls the OneSignal
-/// API — nothing on the server can send a push. The website's live updates are
-/// a database feed that `js/notify.js` polls every five seconds, so that is
-/// what the app polls too, and this is what turns each new row into something
-/// the operating system shows the user. Push from OneSignal would need a server
-/// side change and would still have to be reconciled with this feed.
+/// `onesignal_flutter` in the app and the OneSignal call in lyaideu.com's
+/// `lyaideu_notify()` are two halves of one system: the server sends the push,
+/// and this is the half that has to keep working when the push has already been
+/// delivered — the ongoing banner, the lock until delivered, and the alerts for
+/// any order step whose push did not go out. The feed is polled every five
+/// seconds and turned into what the operating system shows the user.
+///
+/// The two cover for each other rather than either being trusted alone: a row
+/// the server managed to push carries `pushed` and is left alone here, and a row
+/// it could not push is announced exactly as before.
+///
+/// Push is what survives the app being swiped out of recent apps. This polling
+/// does not — it lives in the app process, so it stops the moment Android kills
+/// that. See README.
 abstract final class LocalNotifications
     implements LocalNotificationPresenter {
   /// Android channel the order updates are posted to.

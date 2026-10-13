@@ -11,7 +11,8 @@ import '../app_config.dart';
 /// re-exported from here, so that a file which imports the SDK directly is
 /// always a file with a call in it, and a compile error — not a review comment
 /// — is what catches one.
-export 'package:onesignal_flutter/onesignal_flutter.dart' show OSLogLevel;
+export 'package:onesignal_flutter/onesignal_flutter.dart'
+    show OSLogLevel, OSNotificationClickEvent;
 
 /// Every interaction with the OneSignal SDK goes through here.
 ///
@@ -53,6 +54,10 @@ abstract final class OneSignalService {
 
     await OneSignal.initialize(appId);
     _isInitialized = true;
+
+    // A tap may already be waiting: `app.dart` registers its handler before
+    // this point, because `main` does not await initialization.
+    _attachClickListener();
   }
 
   /// Associates this device with the account identified by [externalId].
@@ -88,4 +93,108 @@ abstract final class OneSignalService {
   /// How much the SDK writes to logcat.
   static Future<void> setLogLevel(OSLogLevel level) =>
       OneSignal.Debug.setLogLevel(level);
+
+  /// The customer this device currently receives pushes for, or `null`.
+  static int? _boundUserId;
+
+  /// Ties the device to the LyaiDeu account [userId], so that lyaideu.com can
+  /// address a push to "user 128" and have it arrive here.
+  ///
+  /// ## Why the external id is built here
+  ///
+  /// The server builds the matching string in `lyaideu_push_external_id()`
+  /// (site_config.php). Both sides derive it from the same rule — `user_` plus
+  /// the numeric account id — and **neither may invent its own format**. If they
+  /// ever diverge the customer simply stops receiving order updates, with no
+  /// error anywhere: OneSignal is asked to reach an alias nobody has, and
+  /// reports success.
+  ///
+  /// Repeated calls for the same account are dropped. The feed is polled every
+  /// five seconds, and re-running `login` on each one would be a pointless
+  /// platform channel round trip forever.
+  static Future<void> bindUser(int userId) async {
+    if (userId <= 0 || _boundUserId == userId || !_isInitialized) return;
+    final externalId = externalIdFor(userId);
+    try {
+      await OneSignal.login(externalId);
+      _boundUserId = userId;
+      debugPrint('Push notifications bound to $externalId.');
+    } on Object catch (error) {
+      debugPrint('Could not bind push notifications to a customer: $error');
+    }
+  }
+
+  /// Detaches the device from whichever customer it was bound to.
+  ///
+  /// Called when the feed reports nobody signed in. Without it, a shared phone
+  /// — or a customer who signed out and let somebody else sign in — would keep
+  /// receiving the previous account's order updates, which is both a privacy
+  /// problem and the sort of thing that gets an app uninstalled.
+  static Future<void> clearUser() async {
+    if (_boundUserId == null || !_isInitialized) return;
+    final previous = _boundUserId;
+    _boundUserId = null;
+    try {
+      await OneSignal.logout();
+      debugPrint('Push notifications detached from user $previous.');
+    } on Object catch (error) {
+      debugPrint('Could not detach push notifications: $error');
+    }
+  }
+
+  /// The OneSignal identity of a LyaiDeu customer.
+  ///
+  /// Must match `lyaideu_push_external_id()` on the server exactly.
+  static String externalIdFor(int userId) => 'user_$userId';
+
+  /// Routes a tap on a push notification to [onOpen].
+  ///
+  /// Registration is safe to call before the SDK has finished initialising,
+  /// which is not a theoretical case: `main` starts [initialize] without
+  /// awaiting it, so `LyaideuApp.initState` normally runs first. The handler is
+  /// therefore held here and attached by [initialize] the moment the SDK is
+  /// ready, rather than being dropped on the floor.
+  ///
+  /// That ordering is what makes a cold start work at all. The common case is a
+  /// customer tapping a notification from the shade, which is what launched the
+  /// app, so the click lands before anything in the app has started.
+  /// `onesignal_flutter` buffers any click that arrives before a listener
+  /// exists and replays it the moment one registers, so nothing is lost in
+  /// between.
+  static void addClickListener(void Function(Uri url) onOpen) {
+    _pendingOpenHandler = onOpen;
+    _attachClickListener();
+  }
+
+  static void Function(Uri url)? _pendingOpenHandler;
+
+  static bool _clickListenerAttached = false;
+
+  static void _attachClickListener() {
+    final onOpen = _pendingOpenHandler;
+    if (_clickListenerAttached || !_isInitialized || onOpen == null) return;
+    _clickListenerAttached = true;
+
+    OneSignal.Notifications.addClickListener((OSNotificationClickEvent event) {
+      final link = _linkOf(event);
+      if (link == null) return;
+      final url = Uri.tryParse(link);
+      if (url == null) return;
+      debugPrint('Push notification tapped: $link');
+      onOpen(url);
+    });
+  }
+
+  /// The site link carried by a tapped push, or `null` when there is none.
+  ///
+  /// The server sends the site's own relative link — `orders?id=12` — and the
+  /// `data` block is a free-form map, so every value is treated as untrusted
+  /// and coerced rather than cast.
+  static String? _linkOf(OSNotificationClickEvent event) {
+    final data = event.notification.additionalData;
+    if (data == null) return null;
+    final raw = data['link'];
+    final link = raw is String ? raw.trim() : '';
+    return link.isEmpty ? null : link;
+  }
 }

@@ -16,6 +16,9 @@ class NotificationFeed {
     required this.items,
     required this.unread,
     required this.reportsOrderStatus,
+    required this.userId,
+    required this.pushEnabled,
+    required this.pushProblem,
   });
 
   /// Newest first, exactly as `api/notifications.php` orders them.
@@ -36,6 +39,36 @@ class NotificationFeed {
   /// first direction is what would pin a banner to the screen for an order that
   /// was delivered days ago.
   final bool reportsOrderStatus;
+
+  /// The signed in customer's account id, or `0` when nobody is signed in.
+  ///
+  /// This is what lyaideu.com addresses push to, and the app hands it to
+  /// [OneSignalService.bindUser] so the SDK knows whose orders to deliver. The
+  /// server derives it from the very same session cookie this request was made
+  /// with, so it adds no new authority — it is simply the name the customer was
+  /// already being served under.
+  ///
+  /// A read that fails outright returns `null` rather than a feed, so the
+  /// binding is never revisited on a dropped connection. `0` therefore means
+  /// only one thing — the server genuinely reported nobody signed in — and the
+  /// server is careful never to send it as a stand-in for an error it could not
+  /// recover from.
+  final int userId;
+
+  /// Whether push is configured on this server, and if not, why not.
+  ///
+  /// A server that predates push sends neither key, which reads as "disabled
+  /// with no reason" rather than as an error, so the app does not nag about a
+  /// server that simply does not have the feature yet.
+  final bool pushEnabled;
+
+  /// Why push is not running, in words the server chose, or `''` when it is.
+  ///
+  /// Read from the feed so that a deployment where push was never switched on
+  /// announces itself in logcat. This is the failure that looks like everything
+  /// else: the app polls, nothing arrives, and without this line there is no way
+  /// to tell a dead push config from a phone that is never contacted.
+  final String pushProblem;
 
   bool get isEmpty => items.isEmpty;
 }
@@ -206,10 +239,23 @@ abstract final class NotificationApi {
         reportsOrderStatus: items.any(
           (notification) => notification.orderStatus.isNotEmpty,
         ),
+        userId: switch (decoded['user_id']) {
+          final int value => value,
+          final num value => value.toInt(),
+          final String value => int.tryParse(value.trim()) ?? 0,
+          _ => 0,
+        },
+        pushEnabled: _asMap(decoded['push'])?['enabled'] == true,
+        pushProblem:
+            (_asMap(decoded['push'])?['reason'] as String?)?.trim() ?? '',
       );
     } on Object catch (error) {
       debugPrint('Malformed notification feed: $error');
       return null;
     }
   }
+
+  /// Reads a nested JSON object, or null when it is not one.
+  static Map<String, dynamic>? _asMap(Object? value) =>
+      value is Map ? value.cast<String, dynamic>() : null;
 }

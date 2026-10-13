@@ -64,6 +64,7 @@ class OrderNotification {
     required this.isRead,
     required this.createdAt,
     required this.orderStatus,
+    required this.wasPushed,
     this.orderId,
   });
 
@@ -81,6 +82,18 @@ class OrderNotification {
   final String link;
 
   final bool isRead;
+
+  /// Whether this row was already delivered to the device as a push.
+  ///
+  /// The server sets this **only when OneSignal actually accepted the
+  /// message**, which is what makes it worth reading: `true` means the customer
+  /// genuinely received this update and the app must not announce it a second
+  /// time, and `false` means the app's own polling still owes them an alert.
+  ///
+  /// A server without the column sends nothing at all, which reads as `false`,
+  /// so an older deployment keeps the app's original behaviour rather than
+  /// falling silent.
+  final bool wasPushed;
 
   /// When the row was written, or `null` if the server sent something
   /// unparseable. Treated as "now" where a time is needed, so a missing
@@ -140,6 +153,7 @@ class OrderNotification {
       // `!` would be wrong here: a missing or null `is_read` means unread, which
       // is the safe direction to be wrong in for a badge.
       isRead: _asInt(json['is_read']) == 1,
+      wasPushed: _asInt(json['pushed']) == 1,
       createdAt: _asDateTime(json['created_at'], rawCreated),
       orderStatus: (json['order_status'] as String?)?.trim() ?? '',
     );

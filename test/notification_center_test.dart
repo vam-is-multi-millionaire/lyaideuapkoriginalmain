@@ -563,6 +563,74 @@ void main() {
       expect(opened, hasLength(1));
       expect(opened.single.queryParameters['id'], '7');
     });
+
+    // The server marks a row `pushed` only once OneSignal has actually accepted
+    // it. Polling sees the same row a moment later and must keep its hands off
+    // it, or a customer whose app happens to be open reads every order step
+    // twice.
+    group('rows the server already pushed', () {
+      test('are not announced a second time', () async {
+        final presenter = FakePresenter();
+        final center = NotificationCenter(
+          readFeed: _feeder([
+            _row(
+              id: 91,
+              message: 'Rider Ravi is on the way',
+              wasPushed: true,
+            ),
+          ]),
+          markAllRead: () async => true,
+          markRead: (_) async => true,
+          presenter: presenter,
+        );
+        addTearDown(center.dispose);
+
+        await center.start();
+
+        expect(presenter.once, isEmpty);
+      });
+
+      test('still count towards the badge, being unread', () async {
+        final presenter = FakePresenter();
+        final center = NotificationCenter(
+          readFeed: _feeder([
+            _row(id: 91, message: 'Pushed', wasPushed: true),
+            _row(id: 90, message: 'Older', isRead: true),
+          ]),
+          markAllRead: () async => true,
+          markRead: (_) async => true,
+          presenter: presenter,
+        );
+        addTearDown(center.dispose);
+
+        await center.start();
+
+        expect(presenter.once, isEmpty);
+        expect(center.unread, 1);
+        expect(center.feed!.items, hasLength(2));
+      });
+
+      // The other half of the rule: `pushed` means the send was accepted, not
+      // that it was attempted. A failed push leaves the row at 0 so polling
+      // still alerts, which is the whole reason the flag is worth reading.
+      test('an unpushed row is announced exactly as before', () async {
+        final presenter = FakePresenter();
+        final center = NotificationCenter(
+          readFeed: _feeder([
+            _row(id: 91, message: 'Push failed, so poll'),
+          ]),
+          markAllRead: () async => true,
+          markRead: (_) async => true,
+          presenter: presenter,
+        );
+        addTearDown(center.dispose);
+
+        await center.start();
+
+        expect(presenter.once, hasLength(1));
+        expect(presenter.once.single, contains('Push failed, so poll'));
+      });
+    });
   });
 }
 
@@ -582,6 +650,9 @@ NotificationFeed _feed(List<OrderNotification> items) => NotificationFeed(
   items: items,
   unread: items.where((item) => !item.isRead).length,
   reportsOrderStatus: items.any((item) => item.orderStatus.isNotEmpty),
+  userId: 0,
+  pushEnabled: true,
+  pushProblem: '',
 );
 
 OrderNotification _row({
@@ -590,6 +661,7 @@ OrderNotification _row({
   String status = '',
   String message = 'An update',
   bool isRead = false,
+  bool wasPushed = false,
   DateTime? createdAt,
 }) => OrderNotification(
   id: id,
@@ -597,6 +669,7 @@ OrderNotification _row({
   message: message,
   link: orderId == null ? 'orders' : 'orders?id=$orderId',
   isRead: isRead,
+  wasPushed: wasPushed,
   createdAt: createdAt ?? DateTime.now(),
   orderStatus: status,
 );

@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'local_notifications.dart';
 import 'notification_api.dart';
+import 'one_signal_service.dart';
 import 'order_notification.dart';
 
 /// The app's live view of a customer's orders.
@@ -257,6 +258,7 @@ class NotificationCenter extends ChangeNotifier
   Future<void> _apply(NotificationFeed fetched) async {
     final previous = _feed;
     _forgetOnSignOut(previous, fetched);
+    unawaited(_syncPushIdentity(fetched));
 
     // A poll is a baseline when it is the first to see anything at all, or when
     // it lands within the freshness window of the app starting. The first case
@@ -266,6 +268,8 @@ class NotificationCenter extends ChangeNotifier
     final isBaseline =
         _seen.isEmpty ||
         DateTime.now().difference(_pollingStartedAt) < firstLoadAlertWindow;
+
+    _warnIfPushUnavailable(fetched);
 
     _warnIfOrderStatusMissing(fetched);
     final fresh = _newlySeen(fetched.items, isBaseline: isBaseline);
@@ -278,6 +282,27 @@ class NotificationCenter extends ChangeNotifier
 
     unawaited(_announce(fresh));
     unawaited(_syncOngoingNotification());
+  }
+
+  /// Tells the push SDK which customer's orders this device should hear about.
+  ///
+  /// Called from every successful poll, which is the only reliable moment to
+  /// know: the app has no login of its own, and the WebView session that decides
+  /// who the customer is is established long before this runs.
+  ///
+  /// `0` means the server reports nobody signed in, and the device is detached
+  /// so a shared phone does not keep announcing the last customer's deliveries.
+  /// A poll that fails outright never reaches here at all — `refresh` returns
+  /// before `_apply` — so a tunnel cannot end somebody's push notifications.
+  ///
+  /// Deliberately not awaited: identity is in step by the next poll regardless,
+  /// and nothing here should be able to delay the feed being applied.
+  Future<void> _syncPushIdentity(NotificationFeed fetched) async {
+    if (fetched.userId > 0) {
+      await OneSignalService.bindUser(fetched.userId);
+    } else {
+      await OneSignalService.clearUser();
+    }
   }
 
   /// Forgets what has been announced when the feed empties out.
@@ -372,6 +397,10 @@ class NotificationCenter extends ChangeNotifier
       _seen.add(id);
       if (alreadySeen || notification.isRead) continue;
       if (isBaseline && notification.age > firstLoadAlertWindow) continue;
+      // A row the server already pushed is not news here. It is still recorded
+      // as seen above and still counts towards the badge; only the alert is
+      // withheld, because the customer already has it in the shade.
+      if (notification.wasPushed) continue;
       fresh.add(notification);
     }
     return fresh;
@@ -394,6 +423,16 @@ class NotificationCenter extends ChangeNotifier
         .toSet();
 
     for (final notification in fresh) {
+      // Already delivered as a push while the app was closed or in the
+      // background. OneSignal put it in the shade and the user saw it, so
+      // announcing it again here is the same news twice for one event.
+      //
+      // `wasPushed` is written by the server only when OneSignal accepted the
+      // message, so a failed push leaves this false and the alert still goes
+      // out — the two paths cover for each other rather than either being
+      // trusted to always work.
+      if (notification.wasPushed) continue;
+
       final orderId = notification.orderId;
       if (orderId != null && liveIds.contains(orderId)) continue;
 
@@ -447,6 +486,29 @@ class NotificationCenter extends ChangeNotifier
       payload: order.target,
     );
   }
+
+  /// Says once, in the log, that the server cannot send push.
+  ///
+  /// Push is what survives the app being closed, so a server where it is off
+  /// looks exactly like a working app that has simply stopped telling anybody
+  /// anything. One line, naming the reason the server gave, turns an afternoon
+  /// of guessing into a single upload.
+  ///
+  /// A server that has simply not been given the push block reports nothing at
+  /// all, and is left alone: that is an older deployment, not a broken one.
+  void _warnIfPushUnavailable(NotificationFeed fetched) {
+    if (_hasWarnedAboutPush) return;
+    if (fetched.pushEnabled || fetched.pushProblem.isEmpty) return;
+    _hasWarnedAboutPush = true;
+    debugPrint(
+      'Push notifications are not reaching this device: '
+      '${fetched.pushProblem} Order updates will only appear while the app is '
+      'running.',
+    );
+  }
+
+  /// Whether [NotificationCenter] has already reported that push is off.
+  bool _hasWarnedAboutPush = false;
 
   /// Says once, in the log, if the server is an older build than this app.
   ///

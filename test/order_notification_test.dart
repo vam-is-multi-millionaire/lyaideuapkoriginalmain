@@ -186,6 +186,100 @@ void main() {
       'https://lyaideu.com/api/notifications.php',
     );
   });
+
+  // Push adds two fields to the feed. Both are additive, and both have to keep
+  // an older server behaving exactly as it did, because a deployment that has
+  // not been updated must never cost a customer their notifications.
+  group('push fields', () {
+    test('user_id is read so the device can be bound to a customer', () {
+      final feed = _parse(
+        jsonEncode(<String, dynamic>{
+          'unread': 0,
+          'user_id': 128,
+          'items': <Object?>[],
+        }),
+      )!;
+      expect(feed.userId, 128);
+    });
+
+    test('user_id arrives as a string from PHP just as often as a number', () {
+      final feed = _parse(
+        jsonEncode(<String, dynamic>{
+          'unread': 0,
+          'user_id': '128',
+          'items': <Object?>[],
+        }),
+      )!;
+      expect(feed.userId, 128);
+    });
+
+    test('an absent user_id reads as signed out', () {
+      final feed = _parse(
+        jsonEncode(<String, dynamic>{'unread': 0, 'items': <Object?>[]}),
+      )!;
+      expect(feed.userId, 0);
+    });
+
+    test('a pushed row is marked as already delivered', () {
+      final feed = _feed(<String, dynamic>{
+        'id': 91,
+        'message': 'On the way',
+        'pushed': 1,
+      });
+      expect(feed.items.single.wasPushed, isTrue);
+    });
+
+    test('a row from a server without the column is read as NOT pushed', () {
+      // The app must keep announcing these exactly as it always has. Reading
+      // the missing flag as "pushed" would silence every notification on an
+      // un-updated server, which is the worst possible direction to be wrong in.
+      final feed = _feed(<String, dynamic>{
+        'id': 91,
+        'message': 'On the way',
+      });
+      expect(feed.items.single.wasPushed, isFalse);
+    });
+
+    // The server reports why push is not running, so that a deployment where it
+    // was never switched on says so in logcat instead of looking like a phone
+    // that is simply never contacted.
+    group('push status', () {
+      test('is read when push is working', () {
+        final feed = _parse(
+          jsonEncode(<String, dynamic>{
+            'unread': 0,
+            'items': <Object?>[],
+            'push': <String, dynamic>{'enabled': true, 'reason': ''},
+          }),
+        )!;
+        expect(feed.pushEnabled, isTrue);
+        expect(feed.pushProblem, isEmpty);
+      });
+
+      test('carries the reason when push is switched off', () {
+        final feed = _parse(
+          jsonEncode(<String, dynamic>{
+            'unread': 0,
+            'items': <Object?>[],
+            'push': <String, dynamic>{
+              'enabled': false,
+              'reason': 'push_config.php is missing on this server.',
+            },
+          }),
+        )!;
+        expect(feed.pushEnabled, isFalse);
+        expect(feed.pushProblem, 'push_config.php is missing on this server.');
+      });
+
+      test('a server that predates push says nothing and is not nagged about', () {
+        final feed = _parse(
+          jsonEncode(<String, dynamic>{'unread': 0, 'items': <Object?>[]}),
+        )!;
+        expect(feed.pushEnabled, isFalse);
+        expect(feed.pushProblem, isEmpty);
+      });
+    });
+  });
 }
 
 NotificationFeed _feed(Map<String, dynamic> item) => _parse(
