@@ -959,6 +959,20 @@ gitignored; they are committed. Worth fixing separately.
 deployment that has not uploaded it yet behaves exactly as it did before push
 existed, rather than fataling on every order update.
 
+#### Making it pop up, not just sit in the shade
+
+An order update that arrives silently is barely better than one that never
+arrives: the customer sees the icon in the shade and nothing else happens.
+
+On Android that is decided by the **channel importance**, and importance below
+`HIGH` means no heads-up banner at all. Every push therefore carries
+`priority: 10`, which OneSignal's Android SDK maps to a high-importance channel
+(`NotificationPriorityMapper.toAndroidImportance`, where 10 is the high
+threshold) plus `android_sound` so the banner is heard as well as seen.
+
+This is set on **both** paths — including the retry below that drops the channel
+id — because that retry is the path actually being taken today.
+
 #### One one-time step in the OneSignal dashboard
 
 Push naming the channel `lyaideu_order_updates` is **rejected** until that
@@ -975,8 +989,21 @@ To create it: OneSignal dashboard → **Messaging → Channels → Add Channel**
 It must match `ONESIGNAL_ANDROID_CHANNEL` in `push_config.php` and
 `LocalNotifications.orderChannelId` in the app.
 
-Until then, pushes land on OneSignal's default channel instead. They still
-arrive; they just do not carry the app's own sound and banner.
+> **Do this step for installs that are already on customers' phones.**
+>
+> Android fixes a channel's importance the first time it is created and refuses
+> to raise it afterwards. A device that has been receiving pushes on OneSignal's
+> own fallback channel has already fixed that channel at a low importance, and
+> `priority: 10` cannot lift it.
+>
+> Naming `lyaideu_order_updates` sidesteps that entirely: the app already creates
+> that channel at `Importance.max` on first launch, so it exists on every
+> existing install and is already high enough. Creating it in the dashboard is
+> what lets the server ask for it.
+
+Until then, pushes land on OneSignal's default channel. They still arrive and
+still pop up — that is what `priority: 10` fixes — but the banner belongs to
+OneSignal's channel rather than the app's own.
 
 #### No double notifications
 
