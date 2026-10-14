@@ -959,6 +959,118 @@ gitignored; they are committed. Worth fixing separately.
 deployment that has not uploaded it yet behaves exactly as it did before push
 existed, rather than fataling on every order update.
 
+#### Using your own notification sound
+
+The sound lives at:
+
+```
+android/app/src/main/res/raw/lyaideu_notification.wav
+```
+
+It is an **Android raw resource**, not a Flutter `assets/` entry, and that is
+not a style choice. A channel names its sound as a resource compiled into the
+APK — `android.resource://<package>/raw/lyaideu_notification` — so an asset
+listed in `pubspec.yaml`, which is unpacked at runtime, could never be attached
+to one. `flutter_local_notifications` takes the filename *without* the
+extension: `RawResourceAndroidNotificationSound('lyaideu_notification')`.
+
+Requirements, all of which the resource compiler or Android will reject:
+
+| | |
+|---|---|
+| Filename | lowercase letters, digits, underscores only — no hyphens, no capitals |
+| Format | PCM WAV. An MP3 renamed `.wav` is rejected |
+| Channels | mono or stereo |
+| Sample rate | 44,100 Hz |
+| Bit depth | 16-bit |
+| Length | under ~2 s |
+
+`default` is the one name to watch for here beyond the obvious: it is a reserved
+Java keyword, so a file called `default.wav` fails the build with *"default is
+not a valid resource name"* rather than being quietly ignored. `lyaideu_notification`
+is safe.
+
+The name is repeated in three places that must agree, which is why it is a
+constant rather than a string written inline:
+
+* `LocalNotifications.notificationSound` in the app
+* `ONESIGNAL_ANDROID_SOUND` in `push_config.php`, for pushes
+* the **sound** on the OneSignal dashboard channel
+
+#### How a push reaches the app's own channel
+
+This is the part that makes a push *sound and pop up*, and OneSignal has two
+different fields for it. Choosing the wrong one is why a push could arrive
+without the custom sound and without a banner while looking completely healthy.
+
+| Field | Addresses | Result on the device |
+|---|---|---|
+| `android_channel_id` | a channel the **dashboard** owns | OneSignal copies it to `OS_<uuid>` with the dashboard's importance and sound, locked at creation |
+| `existing_android_channel_id` | a channel the **app** creates | the app's own channel, no copy — the app's sound and `Importance.max` used as they are |
+
+The app creates `lyaideu_order_updates_v3` with the custom sound and
+`Importance.max`, so addressing that id directly is all it takes. Measured on a
+real device, the same message:
+
+* via `android_channel_id` → importance 3, shade entry, no banner, wrong sound
+* via `existing_android_channel_id` → importance 5, heads-up, the app's sound
+
+No `android_sound` is sent alongside it. The channel already owns the sound, and
+asking for one in the payload is what produced a second, soundless channel in
+the first place.
+
+Two failures worth remembering, because both look like a misconfigured sound
+rather than a misrouted message:
+
+* **An inline `channel` object** is accepted by the REST API with HTTP 200, so
+  it appears to work, but it is ignored on delivery and the notification lands on
+  `fcm_fallback_notification_channel` with `sound=null`.
+* **A rejected send retries without a channel** and therefore *succeeds*, so the
+  customer gets a silent notification rather than an error. The tell is the send
+  taking twice as long, and a `[push]` line in the error log.
+
+When the sound or importance changes, bump `channelVersion` in the app and
+`ONESIGNAL_ANDROID_CHANNEL` on the server together — a new id is the only way to
+change anything Android fixes at creation.
+
+A mismatch does not throw. The notification appears and makes no sound, and the
+app looks perfectly healthy — which is why `notification_sound_test.dart` reads
+the actual file off disk and walks its chunk list, rather than testing the
+constant against itself. Walking the chunks rather than reading fixed offsets
+matters: a WAV written by most editors carries a `LIST` metadata chunk between
+`fmt ` and `data`, and anything reading the audio length at byte 40 concludes a
+perfectly good file is 0.00 s long.
+
+#### Changing the sound: bump the channel version
+
+Android fixes a channel's sound and importance **when the channel is created**.
+`createNotificationChannel` on an existing channel updates only its name and
+description, so a new sound cannot reach a device that already has the channel.
+
+The obvious remedy — delete the channel and create it again under the same id —
+**does not work, and fails quietly**. The platform retains a deleted channel for
+about a week so a user who changes their mind gets their settings back, and
+recreating that id resurrects the *old* settings. This was diagnosed on a real
+device, where the channel still reported `mSound=content://settings/system/notification_sound`
+immediately after a delete-then-create cycle that had certainly run.
+
+So the channel ids carry a version suffix:
+
+```dart
+static const String channelVersion = 'v2';
+static const String orderChannelId  = 'lyaideu_order_updates_$channelVersion';
+static const String deliveryChannelId = 'lyaideu_delivery_$channelVersion';
+```
+
+**To use a different sound: bump `channelVersion` to `v3`, and make the same
+change to `ONESIGNAL_ANDROID_CHANNEL` in `push_config.php`.** The new id is a
+channel Android has never seen, so the sound applies on first creation.
+
+Every id ever used stays in `supersededChannelIds` permanently;
+`_deleteSupersededChannels` removes them once, guarded by `soundMigrationKey`.
+Anything left out of that list stays in the customer's notification settings
+forever as a row that can never fire.
+
 #### Making it pop up, not just sit in the shade
 
 An order update that arrives silently is barely better than one that never
