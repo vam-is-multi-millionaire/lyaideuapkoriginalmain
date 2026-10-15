@@ -9,6 +9,7 @@ Everything the app shows is derived from that one file:
   - tool/branding/splash_mark.png                     (640  splash mark master)
   - tool/branding/notification_icon.png               (192  status bar icon master)
   - tool/branding/notification_large_icon.png         (256  notification large icon)
+  - assets/images/splash/splash_mark.webp             (512  the copy Flutter draws)
   - android/.../res/drawable-*dpi/splash_mark.png                  (per density)
   - android/.../res/drawable-*dpi/ic_stat_onesignal_default.png    (per density)
   - android/.../res/drawable-*dpi/ic_onesignal_large_icon_default.png
@@ -63,6 +64,12 @@ SRC = os.path.join(ROOT, "tool", "branding", "logooflyaideu.png")
 OUT = os.path.join(ROOT, "tool", "branding")
 ANDROID_RES = os.path.join(ROOT, "android", "app", "src", "main", "res")
 
+# The one copy of the mark that ships inside the Flutter bundle. It is a
+# WebP like the onboarding illustrations, and it is written here rather than
+# committed by hand so that it cannot fall behind `tool/branding/splash_mark.png`
+# the same way the Android per-density copies would if they were.
+FLUTTER_ASSETS = os.path.join(ROOT, "assets", "images", "splash")
+
 # Sampled from the logo itself, so the splash background, the icon background and
 # the in-app brand colour are all the same orange rather than three near misses.
 BRAND = (0xF0, 0x5F, 0x02)
@@ -86,6 +93,12 @@ DENSITIES = {
 NOTIFICATION_DP = 24
 LARGE_ICON_DP = 64
 SPLASH_DP = 160
+
+# The same mark as the Flutter copy. `SplashStyle.markExtent` draws it at 160dp,
+# so 512px covers the 480px that is 160dp on the densest phone the app runs on
+# with a little room to spare — and the decoded RGBA bitmap is 1 MB rather than
+# the 1.6 MB the 640px master would be.
+FLUTTER_SPLASH_PX = 512
 
 # The status bar icon is generated once at 192 px and downscaled per density,
 # because [bolden] runs at that resolution. See [bolden].
@@ -216,7 +229,22 @@ def main():
 
     # Splash mark, kept here as the master copy. White on transparent: the
     # launch_background draws it over the brand orange.
-    white(fitted(punched, 640, 0.92)).save(os.path.join(OUT, "splash_mark.png"))
+    mark = white(fitted(punched, 640, 0.92))
+    mark.save(os.path.join(OUT, "splash_mark.png"))
+
+    # The copy `SplashScreen` draws, at the size the splash actually needs.
+    #
+    # Lossless, because this is flat white on a transparent field with a hard
+    # edge: there is nothing to trade against, and a lossy pass would fringe the
+    # road against the orange it sits on — which is exactly the edge the
+    # animation fades in on and where a fringe would be most visible.
+    os.makedirs(FLUTTER_ASSETS, exist_ok=True)
+    mark.resize((FLUTTER_SPLASH_PX, FLUTTER_SPLASH_PX), Image.LANCZOS).save(
+        os.path.join(FLUTTER_ASSETS, "splash_mark.webp"),
+        "WEBP",
+        lossless=True,
+        method=6,
+    )
 
     # Status bar icon. White silhouette with the dashes filled in, and with the
     # stroke grown: see [bolden] and the module docstring.
@@ -257,6 +285,12 @@ def main():
     ):
         path = os.path.join(OUT, name + ".png")
         print(f"{name:32} {Image.open(path).size}  {os.path.getsize(path)} bytes")
+
+    flutter_mark = os.path.join(FLUTTER_ASSETS, "splash_mark.webp")
+    print(
+        f"{'flutter/splash_mark.webp':32} "
+        f"{Image.open(flutter_mark).size}  {os.path.getsize(flutter_mark)} bytes"
+    )
 
 
 if __name__ == "__main__":

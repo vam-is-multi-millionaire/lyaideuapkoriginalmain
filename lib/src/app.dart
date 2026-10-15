@@ -9,6 +9,7 @@ import 'notifications/local_notifications.dart';
 import 'notifications/notification_center.dart';
 import 'notifications/one_signal_service.dart';
 import 'onboarding/onboarding_page.dart';
+import 'splash/splash_screen.dart';
 import 'web/link_policy.dart';
 import 'web/web_view_page.dart';
 
@@ -76,8 +77,14 @@ class _LyaideuAppState extends State<LyaideuApp> {
       // The WebView is the app. Notification permission is asked from `main`,
       // before the first frame, so nothing has to wrap this to raise it.
       //
-      // [AppEntryGate] is in front of it because a first launch opens on the
-      // onboarding rather than on the site. It reads one flag, shows the
+      // [SplashScreen] is in front of both of them. It is a wrapper and not a
+      // route: [AppEntryGate] is built from the very first frame underneath it,
+      // so the site is already loading while the lockup is still arriving, and
+      // the splash leaves on its own clock rather than on the page's. See the
+      // "Splash" section of README.md.
+      //
+      // [AppEntryGate] is in front of the WebView because a first launch opens
+      // on the onboarding rather than on the site. It reads one flag, shows the
       // onboarding if the flag says the user has not been through it, and
       // swaps in the WebView once they have — so the site is not loaded, and
       // the WebView is not built, behind the onboarding.
@@ -89,12 +96,14 @@ class _LyaideuAppState extends State<LyaideuApp> {
       // rather than by [WebViewPage] so that it outlives the route, and so
       // that a notification tapped while the onboarding is still up is held by
       // `open` until the WebView attaches.
-      home: AppEntryGate(
-        onboarding: (
-          BuildContext context,
-          Future<void> Function() onFinished,
-        ) => OnboardingPage(onFinished: onFinished),
-        website: WebViewPage(notificationCenter: _center),
+      home: SplashScreen(
+        child: AppEntryGate(
+          onboarding: (
+            BuildContext context,
+            Future<void> Function() onFinished,
+          ) => OnboardingPage(onFinished: onFinished),
+          website: WebViewPage(notificationCenter: _center),
+        ),
       ),
     );
   }

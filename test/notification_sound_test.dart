@@ -10,12 +10,21 @@ import 'package:lyaideu/src/notifications/local_notifications.dart';
 /// nothing, the notification appears, and every test in this file would still
 /// pass — the app looks completely healthy while making no sound at all. So the
 /// checks are against the real file on disk rather than against the constant.
+///
+/// Except the last group, which guards the other silent failure this sound has:
+/// release builds shipped without the file at all. `R8` and the resource
+/// shrinker run on release and saw a `.wav` nothing in Java, Kotlin or XML
+/// names — only a Dart string the plugin resolves at runtime — and removed it
+/// as unused, while unshrunk debug builds kept playing it. `keep.xml` is what
+/// stops that, so it is tested like the sound itself: by reading the file.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   final soundFile = File(
     'android/app/src/main/res/raw/${LocalNotifications.notificationSound}.wav',
   );
+
+  final keepFile = File('android/app/src/main/res/raw/keep.xml');
 
   group('the notification sound', () {
     test('is named the way Android requires of a raw resource', () {
@@ -43,7 +52,11 @@ void main() {
     test('is a real PCM WAV rather than something renamed', () {
       final wav = _WavHeader.parse(soundFile.readAsBytesSync());
 
-      expect(wav.riff, 'RIFF', reason: 'Not a RIFF file — Android will not play it.');
+      expect(
+        wav.riff,
+        'RIFF',
+        reason: 'Not a RIFF file — Android will not play it.',
+      );
       expect(wav.wave, 'WAVE');
       expect(
         wav.formatTag,
@@ -75,13 +88,35 @@ void main() {
       expect(wav.seconds, greaterThan(0.0));
       expect(wav.seconds, lessThan(2.0));
     });
+
+    test('is kept in release builds, which shrink resources', () {
+      // The shrinker removes what nothing in Java, Kotlin or XML names, and a
+      // sound reached only through a Dart string qualifies. Without this rule
+      // release builds ship silent while debug builds play — the exact failure
+      // this file exists to prevent, and one no test above can see, because
+      // the source file is perfectly fine.
+      expect(
+        keepFile.existsSync(),
+        isTrue,
+        reason:
+            'android/app/src/main/res/raw/keep.xml is missing. Release '
+            'builds will strip the sound as an unused resource.',
+      );
+      expect(
+        keepFile.readAsStringSync(),
+        contains('@raw/${LocalNotifications.notificationSound}'),
+        reason:
+            'keep.xml must name "@raw/${LocalNotifications.notificationSound}". '
+            'A keep rule for anything else does not protect this file.',
+      );
+    });
   });
 
   // Android fixes a channel's sound and importance when the channel is created,
-// and resurrects a deleted channel with the settings it had before. Both were
-// found on a real device, where the channel still reported the system default
-// sound straight after a delete-then-create that had certainly run.
-group('the channels that play it', () {
+  // and resurrects a deleted channel with the settings it had before. Both were
+  // found on a real device, where the channel still reported the system default
+  // sound straight after a delete-then-create that had certainly run.
+  group('the channels that play it', () {
     test('carry a version, because a changed sound needs a new id', () {
       // Without the suffix the id is a constant forever, and no change to the
       // sound can ever reach an installed device.
@@ -123,6 +158,8 @@ group('the channels that play it', () {
           'lyaideu_delivery',
           'lyaideu_order_updates_v2',
           'lyaideu_delivery_v2',
+          'lyaideu_order_updates_v3',
+          'lyaideu_delivery_v3',
         ]),
         reason: 'Every earlier channel version must stay retired.',
       );
@@ -175,8 +212,7 @@ class _WavHeader {
   final int bitsPerSample;
   final int dataBytes;
 
-  double get seconds =>
-      dataBytes / (channels * bitsPerSample / 8) / sampleRate;
+  double get seconds => dataBytes / (channels * bitsPerSample / 8) / sampleRate;
 
   static _WavHeader parse(List<int> bytes) {
     if (bytes.length < 44) {

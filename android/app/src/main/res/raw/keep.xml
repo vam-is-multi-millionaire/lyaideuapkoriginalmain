@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Resources the release shrinker must not touch.
+  - `@raw/lyaideu_notification` is the custom notification sound. Nothing in
+    Java, Kotlin or XML names it: it is reached only through the string
+    `LocalNotifications.notificationSound`, which the plugin resolves with
+    `Resources.getIdentifier` at runtime. To the shrinker that looks exactly
+    like an unused file, so release builds silently shipped without it while
+    debug builds — which are never shrunk — kept playing it. A notification
+    whose channel names a missing sound still appears and simply makes no
+    sound of its own, which is why this failed with no error anywhere.
+  - This file lives in res/raw/ rather than res/values/ on purpose: values
+    files are compiled into the resource table and the keep rule goes with
+    them, while the shrinker scans for keep.xml by filename. A first attempt
+    in res/values/ compiled away and changed nothing.
+  - OneSignal and Firebase ship the same kind of file for their own resources
+    (`consumer_onesignal_keep.xml`, `firebase_common_keep.xml`); this is the
+    app's own entry alongside those. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/lyaideu_notification" />

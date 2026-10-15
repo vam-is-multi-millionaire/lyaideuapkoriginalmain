@@ -23,6 +23,7 @@ no bottom tabs, no progress bar and no other chrome of its own.
 | Page zoom | Off, so a pinch cannot magnify the layout — see [App-like behaviour](#app-like-behaviour) |
 | Text selection | Off on the page body, kept working in form fields — see [App-like behaviour](#app-like-behaviour) |
 | Loading indicator | None. The app draws no progress bar; the page loads against the white surface — see [Chrome](#chrome) |
+| Launch screen | The road and the name, animated on the brand orange, drawn *over* the site while it loads — see [Splash](#splash) |
 | Back button | Goes back through the WebView history; on the home page it asks before closing — see [The back button](#the-back-button) |
 | Push notifications | OneSignal, carrying the LyaiDeu road logo. Order updates arrive even with the app closed — see [Notifications](#notifications) and [Branding](#branding) |
 | Offline / network errors | Full screen "No connection" view with a Retry button |
@@ -66,6 +67,13 @@ lib/
         onboarding_illustration.dart  the asset, fitted without cropping
         onboarding_pagination.dart the three dots
         onboarding_action_button.dart  the rounded brand CTA
+    splash/
+      splash_screen.dart           the animated launch screen, and its timing
+      splash_style.dart            the splash's own tokens, off AppTheme
+      widgets/
+        splash_backdrop.dart       the orange field and the light on it
+        splash_lockup.dart         the road and the name spelling itself out
+        splash_wordmark.dart       the name, one letter at a time
     web/
       web_view_page.dart           the WebView screen, its state and the back
                                    button policy
@@ -86,6 +94,7 @@ tool/branding/                     the official logo, the generator script and
                                    the icon masters it produces
 assets/images/onboarding/          the three onboarding illustrations, WebP
 assets/images/onboarding_*.png     their PNG masters, not shipped in the app
+assets/images/splash/              the splash's road mark, WebP
 test/                              unit and widget tests
 ```
 
@@ -819,10 +828,15 @@ it already was for a cold start.
 ### Why a blank white frame
 
 Reading the flag is one platform round trip. That gap is filled with
-`AppTheme.surface`, which is the same white as the native launch window and the
-same white the WebView paints while lyaideu.com loads. The handover is therefore
-invisible, and the onboarding's own background being white rather than tinted is
-what makes the last slide → website transition not a colour change.
+`AppTheme.surface`, which is the same white the WebView paints while
+lyaideu.com loads. The handover is therefore invisible, and the onboarding's own
+background being white rather than tinted is what makes the last slide → website
+transition not a colour change.
+
+This frame is almost never seen. `SplashScreen` is in front of it for the first
+1500 ms of every launch — see [Splash](#splash) — but it is still what gets
+painted behind it, and painting it in the page's own white rather than the
+splash's orange is what keeps the exit from being a colour change as well.
 
 ### Why the read cannot strand anyone
 
@@ -887,6 +901,203 @@ with two system dialogs stacked on the onboarding, asking someone who had not
 read a single word about LyaiDeu whether it could interrupt them and where they
 were. Now they see the app, the site loads behind the question, and the answer
 is about something on screen.
+
+## Splash
+
+Android paints its own launch window before Flutter exists: `brand_primary` with
+the road mark in the middle, from `android/.../res/drawable/launch_background.xml`.
+`SplashScreen` picks that window up and keeps it. Same orange, same mark, same
+160 dp box — and then, underneath the road, the name writes itself out one letter
+at a time, and the whole lockup dissolves to reveal lyaideu.com. A second and a
+half, and the user is on the site — long enough to actually see the name being
+spelled out, short enough that nobody waits on it.
+
+### Why it is a wrapper and not a screen
+
+`SplashScreen` takes a `child` and draws *over* it. `AppEntryGate` is built from
+the very first frame, so the WebView exists and lyaideu.com starts loading while
+the lockup is still arriving.
+
+That is the entire design, and it is why the splash costs no loading time at
+all: the DNS lookup, the TLS handshake and the first paint of the page all happen
+underneath the animation, and by the time the splash leaves, the site is usually
+already there. The alternative — showing the splash, then building the WebView —
+would add about a second to the startup of an app that is nothing but a wrapper
+around one website.
+
+The other half of it is that nothing is awaited against the page. The splash
+leaves on its own clock. A splash that waited for a slow network would sit there
+looking finished, holding a user who has already decided the app is hung.
+
+### Why the road does not fade in
+
+This is the one that took the longest to get right, and it is worth stating
+because the obvious implementation is wrong.
+
+The mark was originally faded and scaled up from nothing, which looks good in
+isolation and looks like a **blink** in the app. Android has *already drawn this
+exact road, on this exact orange, at this exact 160 dp* by the time Flutter
+takes over — so fading it in means the road goes from fully visible, to absent
+for one frame, to visible again. Every launch, forever.
+
+So the road is at full strength from the first frame and never moves at all. It
+is a static image: no fade, no scale. The entrance belongs to the name
+underneath it, which is what the name being the point of the screen is for. The
+hand-off reads as *the same road, and now it has a name*.
+
+### What moves, and when
+
+Everything runs off **one** `AnimationController` with intervals of it, the same
+way the onboarding gives each slide its own phase of the page's entrance. The
+letters are intervals of it and so is the exit fade, which means nothing can
+drift out of step with anything else and there is one controller to dispose of
+rather than one per letter.
+
+| | |
+| --- | --- |
+| The road | Static. It was already on screen before Flutter existed |
+| The letters | 150 ms onward, 480 ms each, **90 ms apart** |
+| The exit | 1200 – 1500 ms: a straight 300 ms fade over the page |
+
+The last letter lands at 1170 ms and the fade starts at 1200 ms: the screen
+starts leaving the moment the lockup is finished, with nothing held and nothing
+looped in between.
+
+The 90 ms stagger is about eleven frames at 120 Hz and five or six at 60 — slow
+enough that the spelling-out reads as an event rather than a flicker, fast
+enough that the word is together in about half a second. That is the difference
+between reading the word being *spelled* and the word appearing.
+
+The letters are separate `Text` widgets because Flutter has no per-glyph
+animation. What that costs is the kerning of a single run — at this size in a
+weight this heavy the pairs in `LyaiDeu` do not need it, and
+`SplashStyle.wordmarkGap` stands in for the tracking a single `Text` would have
+applied.
+
+### Why there is no sheen
+
+There used to be one: a `ShaderMask` travelling a band of white across an
+off-white wordmark. It looked good and it ran badly.
+
+A `ShaderMask` is a saveLayer, rebuilt over text every frame — and it ran
+through the exact second a WebView is starting up underneath the splash, on
+phones where the GPU was already busy. That is what dropped frames looked like:
+the lag was never the letters, it was the shine. So the shine went, and with
+nothing left for the wordmark to be brighter *than*, the wordmark went pure
+white to match the road beside it.
+
+The same pass took out the looping idle drift (two full-screen radial gradients
+repainted every frame for the whole life of the splash) and the exit scale.
+What is left is seven cheap fade-and-rise letters and one straight fade-out,
+which is everything a quick splash needs and nothing a low-end phone will
+stutter on. `splash_screen_test.dart` pins it: no `ShaderMask`, no
+`ScaleTransition` and no `AnimatedBuilder` anywhere inside the lockup.
+
+### The light
+
+A flat fill of the brand orange would match the native launch window exactly,
+which is the point, and it would also be a dead rectangle for most of a second.
+`SplashBackdrop` paints the same orange and then two radial gradients on top of
+it, once: a wide warm highlight behind the lockup, and a deeper pool in the far
+corner so there is always somewhere for the field to be darkest. They are
+painted rather than composited from gradient widgets because a gradient over a
+solid colour is the same thing with a saveLayer and a shader cache attached —
+and, crucially, the painter has no `repaint` listenable, so the picture is drawn
+a single time and cached for the life of the splash.
+
+There used to be drift here too, for slow connections. There is no slow
+connection any more as far as the splash is concerned: it is gone in a second
+and a half whether the site is ready or not, so there is nothing to keep
+alive-looking.
+
+### How long it stays
+
+`SplashStyle.duration` is 1500 ms, and that is the whole show — entrance and
+exit together, on one controller. The last letter lands at 1170 ms, the fade
+takes the final 300, and there is no hold after the entrance and no looping
+idle after it. A splash that has finished assembling and then sits there
+breathing is a splash wasting the user's time on purpose.
+
+The one controller is also the whole timing mechanism: no `Stopwatch`, no
+`Future.delayed`, nothing wall-clock in the animated path. When the controller's
+`forward()` completes, the exit fade has played and the screen is dissolved.
+
+### Reduced motion
+
+`MediaQuery.disableAnimationsOf` is honoured, and honoured completely: the
+controller is parked where the entrance is over and the exit has not started, so
+the finished lockup is simply there on the first frame, and there is no fade on
+the way out either — a cross-fade *is* motion, and doing it halfway is not
+honouring anything.
+
+The hold drops to 300 ms, which is `SplashStyle.reducedMinimum`. A static splash
+that sits there is worse than no splash at all, so it is cut to just long enough
+to cover the engine's own startup.
+
+### Accessibility
+
+The lockup is announced as **one** node labelled `LyaiDeu`. Seven separately
+animating `Text` widgets would otherwise be seven nodes, and a screen reader
+would read out "L. y. a. i. D. e. u." — which is both useless and, on a screen
+that lasts barely a second, actively annoying.
+
+The splash sits under an `IgnorePointer`, because it covers a page that is still
+loading and a tap that fell through would land on a WebView with no page in it.
+`ignoringSemantics` is deliberately *not* set on it: since Flutter 3.8 an
+`IgnorePointer` with `ignoring: true` only blocks semantics *actions* and leaves
+the subtree readable, which is exactly what a splash wants — not pressable, still
+announced.
+
+The exit is a `FadeTransition` driven by a `Tween` from 1 to 0, which reads as
+opacity 1 at the *start* — and that direction is load-bearing. Wired the other
+way round, the fade sits at 0 while the splash is on screen, and
+`RenderAnimatedOpacity` drops the semantics of everything under it while it is
+there. That was a real bug once: the splash was invisible to a screen reader for
+as long as it was **on** screen, and audible only while it was fading away.
+Going 1 to 0 keeps the lockup present to the eye and to TalkBack for exactly as
+long as it is visible.
+
+### The artwork
+
+`assets/images/splash/splash_mark.webp` is 512 × 512, lossless, and is written by
+`tool/branding/generate_icons.py` from the same `tool/branding/splash_mark.png`
+master as the per-density Android copies — so the road the animation draws cannot
+drift away from the road the native launch window draws over the same orange.
+
+512 px because that is 160 dp at 3x, the densest phone the app runs on, with a
+little room to spare; the decoded bitmap is 1 MB rather than the 1.6 MB the
+640 px master would be. Lossless because it is flat white on a transparent field
+with a hard edge, and there is nothing to trade against: a lossy pass would
+fringe the road against the orange it sits on.
+
+The colour is `AppTheme.primary` **by reference**, not as a literal. It has to
+agree with `brand_primary` in `android/.../res/values/colors.xml` and with
+`BRAND` in `generate_icons.py`, because the native window and the Flutter splash
+are the same orange on consecutive frames. See [Branding](#branding).
+
+### What it costs
+
+One `Image` of 512 × 512 and one decoded RGBA bitmap of about 1 MB, for a second
+and a half. There is no font, no dependency, no shader layer and nothing that
+survives the splash: when it finishes, `SplashScreen` takes its layer out of the
+`Stack` and builds nothing at all. A splash left in the tree as a transparent
+layer over the WebView is a layer the platform has to keep compositing for the
+life of the app, over content that animates at the display's refresh rate.
+
+### Debug builds
+
+Judge the splash in profile or release mode, not under `flutter run`. A debug
+startup presents a handful of brutally janky frames — measured on a real phone:
+59 frames over eight seconds with a p99 of 850 ms, against 269 frames in
+release — because JIT compilation, uncompiled shaders, image decoding, the
+WebView and every plugin all pile onto the first second at once. A time-based
+animation unfolds over however many frames actually present, so 1.5 s of splash
+can come out as three static images: road, maybe a flash of text, website.
+Release presents a frame per 8 ms and the same code plays smoothly.
+
+The one thing the code does to help both modes is warming the mark into the
+image cache before the letters need it (`_precacheMark`, fire-and-forget), so
+the decode never pops in halfway through the spelling on a slow device.
 
 ## Notifications
 
@@ -1008,7 +1219,7 @@ without the custom sound and without a banner while looking completely healthy.
 | `android_channel_id` | a channel the **dashboard** owns | OneSignal copies it to `OS_<uuid>` with the dashboard's importance and sound, locked at creation |
 | `existing_android_channel_id` | a channel the **app** creates | the app's own channel, no copy — the app's sound and `Importance.max` used as they are |
 
-The app creates `lyaideu_order_updates_v3` with the custom sound and
+The app creates `lyaideu_order_updates_v4` with the custom sound and
 `Importance.max`, so addressing that id directly is all it takes. Measured on a
 real device, the same message:
 
@@ -1057,19 +1268,38 @@ immediately after a delete-then-create cycle that had certainly run.
 So the channel ids carry a version suffix:
 
 ```dart
-static const String channelVersion = 'v2';
+static const String channelVersion = 'v4';
 static const String orderChannelId  = 'lyaideu_order_updates_$channelVersion';
 static const String deliveryChannelId = 'lyaideu_delivery_$channelVersion';
 ```
 
-**To use a different sound: bump `channelVersion` to `v3`, and make the same
-change to `ONESIGNAL_ANDROID_CHANNEL` in `push_config.php`.** The new id is a
-channel Android has never seen, so the sound applies on first creation.
+**To use a different sound: bump `channelVersion` to the next version, and make
+the same change to `ONESIGNAL_ANDROID_CHANNEL` in `push_config.php`.** The new
+id is a channel Android has never seen, so the sound applies on first creation.
+(The jump to `v4` was not a new sound but a missing file: release builds were
+shipping without `res/raw/lyaideu_notification` at all — see below — and the
+`v3` channels on existing installs point at a sound that does not resolve, so
+they needed replacing exactly like a changed sound would.)
 
 Every id ever used stays in `supersededChannelIds` permanently;
 `_deleteSupersededChannels` removes them once, guarded by `soundMigrationKey`.
 Anything left out of that list stays in the customer's notification settings
 forever as a row that can never fire.
+
+#### Release builds must keep the sound file
+
+`R8` and the resource shrinker run on release builds, and they remove what
+nothing in Java, Kotlin or XML names. The sound is reached only through the
+Dart string `LocalNotifications.notificationSound`, which the plugin resolves
+with `Resources.getIdentifier` at runtime — to the shrinker that is an unused
+file. So release builds shipped without it while debug builds, which are never
+shrunk, kept playing it: notifications arrived and made no sound of their own,
+with no error anywhere.
+
+`android/app/src/main/res/raw/keep.xml` names `@raw/lyaideu_notification`
+explicitly, alongside the identical files OneSignal and Firebase ship for their
+own resources. `notification_sound_test.dart` asserts the rule names the actual
+sound, so removing either half fails loudly instead of shipping silently.
 
 #### Making it pop up, not just sit in the shade
 
@@ -1520,6 +1750,7 @@ dart run flutter_launcher_icons          # the Android mipmap-* / adaptive layer
 | `app_icon.png` | legacy launcher icon, via `flutter_launcher_icons` |
 | `app_icon_foreground.png` | adaptive foreground layer, same |
 | `splash_mark.png` | `@drawable/splash_mark`, white on the brand orange |
+| `assets/images/splash/splash_mark.webp` | the copy `SplashScreen` draws — see [Splash](#splash) |
 | `notification_icon.png` | `@drawable/ic_stat_onesignal_default` |
 | `notification_large_icon.png` | `@drawable/ic_onesignal_large_icon_default` |
 
@@ -1527,6 +1758,11 @@ The per-density copies under `android/.../res/drawable-*dpi/` are written for
 **every** bucket. A resource that only exists for one density cannot be resolved
 on the others, which breaks the launch background on most devices rather than
 on one.
+
+The splash's WebP is written by the same script for the same reason: the road the
+animated splash draws and the road the native launch window draws are two
+copies of one file, and a hand-committed second copy is a copy that eventually
+stops matching.
 
 Drop a replacement `logooflyaideu.png` in before running the script if the
 brand ever changes. Nothing else needs editing.
@@ -1539,11 +1775,11 @@ down in three places that have to agree: `BRAND` in `generate_icons.py`,
 in `lib/src/app_theme.dart`. It replaced the earlier `#E76608`, which was the
 old favicon-derived orange and was visibly not the same colour as this logo.
 
-The onboarding takes the colour from `AppTheme.primary` **by reference** rather
-than repeating the hex, and adds exactly one token, `AppTheme.primaryTint`
-(`#FFF0E5`), so it cannot drift away from the icon, the splash or the
-notification tint. If you ever want to change the brand, change it in those
-three places and the onboarding follows.
+The onboarding and the splash both take the colour from `AppTheme.primary` **by
+reference** rather than repeating the hex. The onboarding adds exactly one token,
+`AppTheme.primaryTint` (`#FFF0E5`); the splash adds none, because the splash is
+the least appropriate place in an app to introduce a second brand colour. If you
+ever want to change the brand, change it in those three places and both follow.
 
 ### Why the notification icon is not the logo file
 
@@ -1609,7 +1845,10 @@ message that already names an icon will keep using it.
   [The keyboard](#the-keyboard) — but it means a field low on a long form may
   sit behind it until the user scrolls.
 * **Only Android is a supported target. The other platform folders are the
-  untouched Flutter template defaults.**
+  untouched Flutter template defaults.** The splash is in Flutter, so it works
+  anywhere — but the launch window it is designed to hand over from is Android's,
+  and the iOS launch story is still the stock template. See
+  [Splash](#splash).
 * **Notifications are Android only.** OneSignal is integrated for Android; the
   iOS folder is still an untouched template, so the Notification Service
   Extension, its App Group and push entitlements are not set up — see
@@ -1664,6 +1903,20 @@ is asked while the onboarding is on screen; that finishing asks, in order and
 never together, once the site is showing; that finishing twice does not ask
 twice; that a later launch still asks, so a refusal can be revisited; and that a
 native side which takes its time to answer does not hold the website up.
+
+`splash_screen_test.dart` covers the launch screen, which is mostly about what
+it must *not* do: that the lockup and the page behind it are both in the tree on
+the very first frame; that the road is fully static, with every fade inside the
+lockup belonging to a letter and no scale anywhere; that the name is seven
+`Text`s, each with its own phase, all of which land before the exit fade starts;
+that there is no `ShaderMask`, no `ScaleTransition` and no `AnimatedBuilder`
+inside the lockup at all; that the background is `AppTheme.primary` by identity;
+that the lockup is one announced node labelled `LyaiDeu` rather than seven; that
+the whole show fits in a couple of seconds at most; that the splash takes
+itself out of the
+tree rather than lingering as a layer over the WebView; that taps do not fall
+through it; and that reduced motion means the finished lockup at the first frame
+and a 300 ms screen instead of 1500.
 
 `location_permission_test.dart` covers the origin policy, because that is where
 getting it wrong would actually hurt somebody: that the site's own origin is

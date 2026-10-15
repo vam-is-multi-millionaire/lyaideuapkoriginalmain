@@ -122,9 +122,16 @@ abstract final class LocalNotifications
   /// creation. [supersededChannelIds] is deleted once so the old ones do not sit
   /// in the customer's settings as dead entries.
   ///
+  /// The same applies when the sound file itself was never there to name: the
+  /// v3 channels were created while release builds were shipping without
+  /// `res/raw/lyaideu_notification` (stripped by the resource shrinker — see
+  /// `android/app/src/main/res/values/keep.xml`), so they point at a sound that
+  /// does not resolve. v4 is the first version whose channels can actually play
+  /// it.
+  ///
   /// Note that [orderChannelId] is also named by the server, in
   /// `ONESIGNAL_ANDROID_CHANNEL` — both have to be changed together.
-  static const String channelVersion = 'v3';
+  static const String channelVersion = 'v4';
 
   /// Raw resource name of the notification sound, without the `.wav`.
   ///
@@ -147,7 +154,7 @@ abstract final class LocalNotifications
   /// Whether the superseded channels have already been cleared on this install.
   ///
   /// See [_deleteSupersededChannels] for why this has to happen exactly once.
-  static const String soundMigrationKey = 'lyaideu_channels_sound_v3';
+  static const String soundMigrationKey = 'lyaideu_channels_sound_v4';
 
   /// Channel ids from earlier versions, deleted once so a customer's settings
   /// screen is not left showing channels that can never fire again.
@@ -164,6 +171,8 @@ abstract final class LocalNotifications
     'lyaideu_delivery',
     'lyaideu_order_updates_v2',
     'lyaideu_delivery_v2',
+    'lyaideu_order_updates_v3',
+    'lyaideu_delivery_v3',
   ];
 
   /// The id of the ongoing notification.

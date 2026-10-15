@@ -67,8 +67,17 @@ flutter:
   # The PNG masters of these sit one directory up in assets/images and are
   # deliberately *not* listed here: that is where the artwork is edited and
   # converted, and declaring them would ship ~5.8 MB that the app never draws.
+  #
+  # assets/images/splash is the third thing here and is the only artwork the
+  # splash screen draws: the road mark, lossless WebP at 512 px, which is the
+  # 640 px master from tool/branding scaled to the 160 dp SplashStyle.markExtent
+  # box at the densest phone the app runs on. It is written by
+  # tool/branding/generate_icons.py like every other piece of LyaiDeu artwork,
+  # so the mark the animation draws cannot drift away from the one the native
+  # launch window draws over the same orange.
   assets:
     - assets/images/onboarding/
+    - assets/images/splash/
 
 flutter_launcher_icons:
   android: true

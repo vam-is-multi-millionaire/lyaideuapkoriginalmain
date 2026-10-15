@@ -134,9 +134,11 @@ class _AppEntryGateState extends State<AppEntryGate> {
     final completed = _completed;
 
     // The gap between launch and the answer is one platform round trip to the
-    // preferences store. Filling it with the app's own background means the
-    // handover is invisible: the native launch window is white, and so is the
-    // WebView that loads lyaideu.com into a white page, and so is this.
+    // preferences store. Filling it with the app's own background means nothing
+    // flashes: this is normally covered by `SplashScreen` anyway, which is what
+    // the user sees, but it is still what gets painted — and painted in white,
+    // because that is the page background behind the WebView, so finishing the
+    // entry flow is not a colour change either.
     if (completed == null) {
       return const ColoredBox(
         color: AppTheme.surface,
