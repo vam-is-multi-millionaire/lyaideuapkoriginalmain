@@ -148,6 +148,17 @@ storeFile=/absolute/path/to/upload-keystore.jks
 `android/app/build.gradle.kts` picks the file up automatically and uses the
 `release` signing config for release builds.
 
+The same key is also used for **debug** builds whenever the file exists, so a
+phone never gets stuck holding an install `flutter run` cannot replace.
+Android ties every install to its signing key: a debug-signed run over a
+release-signed APK fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, the run
+dies, and the app on the phone stays exactly as it was — a stale splash with
+no animation, no matter how many times the code is rebuilt. Sharing the key
+makes debug and release installs replace each other freely, in both
+directions, and it keeps the SHA-1 Google sign-in sees identical under
+`flutter run` and in release. Without `key.properties` both build types fall
+back to the debug keys and nothing changes.
+
 ## Safe areas
 
 The site is authored for an ordinary mobile browser. Its viewport meta tag sets
@@ -1075,6 +1086,23 @@ agree with `brand_primary` in `android/.../res/values/colors.xml` and with
 `BRAND` in `generate_icons.py`, because the native window and the Flutter splash
 are the same orange on consecutive frames. See [Branding](#branding).
 
+### The font
+
+The name is set in Poppins ExtraBold, bundled in `assets/fonts/` under the Open
+Font License and registered in `pubspec.yaml` at exactly weight 800, so the
+engine loads the drawn face. It is used nowhere else: everything else inherits
+the system Roboto from the theme, and the splash is the only screen with a
+wordmark to set.
+
+The letters also set `decoration: none` explicitly, and the lockup sits inside
+a transparent `Material` — and both halves exist because of a real shipped bug.
+The splash overlay has no `Scaffold`, so without either of them the wordmark
+inherits `MaterialApp`'s fallback text style, whose yellow double underline
+(`debugLabel: 'fallback style; consider putting your text in a Material'`)
+printed under every letter on every device. `splash_screen_test.dart` asserts
+both the face and the absent decoration, and the ambient style the `Material`
+provides.
+
 ### What it costs
 
 One `Image` of 512 × 512 and one decoded RGBA bitmap of about 1 MB, for a second
@@ -1094,6 +1122,14 @@ WebView and every plugin all pile onto the first second at once. A time-based
 animation unfolds over however many frames actually present, so 1.5 s of splash
 can come out as three static images: road, maybe a flash of text, website.
 Release presents a frame per 8 ms and the same code plays smoothly.
+
+If the phone does not change at all no matter how often `flutter run` is
+repeated — same splash, same behaviour, as if the new code never arrived — the
+run itself is failing to replace the app (the console says
+`INSTALL_FAILED_UPDATE_INCOMPATIBLE`: the installed APK and the new build are
+signed with different keys). Debug builds share the release key whenever
+`android/key.properties` exists precisely so this cannot strand a phone on a
+stale install; see [Release signing](#release-signing).
 
 The one thing the code does to help both modes is warming the mark into the
 image cache before the letters need it (`_precacheMark`, fire-and-forget), so

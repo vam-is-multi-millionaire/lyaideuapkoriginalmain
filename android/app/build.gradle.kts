@@ -61,6 +61,25 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Sign debug builds with the release key whenever it exists, so a
+            // phone holding a release APK and a `flutter run` debug APK stop
+            // refusing to replace each other. Android ties an install to its
+            // signing key: a debug-signed `flutter run` over a release-signed
+            // install fails with INSTALL_FAILED_UPDATE_INCOMPATIBLE, the run
+            // dies, and the phone is left running a stale install — whose
+            // splash screen predates whatever code was just written, which
+            // reads exactly like "the animation doesn't show". Sharing the key
+            // makes every install replace every other install, in both
+            // directions. It also unifies the SHA-1 the app reports, so Google
+            // sign-in behaves the same under `flutter run` as in release.
+            //
+            // Without android/key.properties there is no release key to share
+            // and this keeps Flutter's default debug keys, exactly as before.
+            if (keystorePropertiesFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
         release {
             signingConfig = signingConfigs.getByName(
                 if (keystorePropertiesFile.exists()) "release" else "debug"

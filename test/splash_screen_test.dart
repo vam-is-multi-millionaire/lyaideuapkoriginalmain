@@ -71,6 +71,53 @@ void main() {
       );
     });
 
+    testWidgets('sets the name in the wordmark face, with no decoration', (
+      tester,
+    ) async {
+      await tester.pumpWidget(app());
+
+      // Poppins ExtraBold, the splash's own face — and explicitly undecorated.
+      // The `decoration: none` is load-bearing rather than defensive: a `Text`
+      // inherits whatever it does not set, and without it the letters pick up
+      // `MaterialApp`'s fallback style, whose yellow double underline shipped
+      // on every device.
+      final letters = tester.widgetList<Text>(
+        find.descendant(
+          of: find.byType(SplashWordmark),
+          matching: find.byType(Text),
+        ),
+      );
+      expect(letters, hasLength(SplashStyle.wordmarkText.characters.length));
+      for (final letter in letters) {
+        expect(letter.style?.fontFamily, SplashStyle.wordmarkFamily);
+        expect(letter.style?.fontWeight, SplashStyle.wordmarkWeight);
+        expect(letter.style?.decoration, TextDecoration.none);
+      }
+    });
+
+    testWidgets('gives the wordmark a Material to inherit from', (
+      tester,
+    ) async {
+      await tester.pumpWidget(app());
+
+      // The splash overlay sits outside any `Scaffold`, so without a `Material`
+      // of its own the ambient text style is the fallback with the yellow
+      // double underline. The letters set `decoration: none` themselves, so
+      // this half is the backstop — and this test is what notices if it goes
+      // missing.
+      final element = find
+          .descendant(
+            of: find.byType(SplashWordmark),
+            matching: find.byType(Text),
+          )
+          .evaluate()
+          .first;
+      expect(
+        DefaultTextStyle.of(element).style.decoration,
+        TextDecoration.none,
+      );
+    });
+
     testWidgets('spells the name out one letter at a time', (tester) async {
       await tester.pumpWidget(app());
 

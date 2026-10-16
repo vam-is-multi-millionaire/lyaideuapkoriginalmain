@@ -221,7 +221,20 @@ class _SplashScreenState extends State<SplashScreen>
             // there — the splash would be invisible to a screen reader for as
             // long as it was up, and audible only while fading away.
             opacity: _exit,
-            child: SplashBackdrop(child: SplashLockup(letters: _letters)),
+            child: SplashBackdrop(
+              // A `Material` with no fill, and it is here for the text, not the
+              // look. The splash overlay sits outside any `Material`, so without
+              // this the wordmark inherits `MaterialApp`'s fallback text style
+              // — whose yellow double underline (`debugLabel: 'fallback style;
+              // consider putting your text in a Material'`) shipped on every
+              // device. The letters also set `decoration: none` explicitly, so
+              // either half alone would do; both are here so neither can ever
+              // silently go missing again.
+              child: Material(
+                type: MaterialType.transparency,
+                child: SplashLockup(letters: _letters),
+              ),
+            ),
           ),
         ),
       ],

@@ -74,9 +74,19 @@ abstract final class SplashStyle {
 
   /// Heavy, because a wordmark is not body copy.
   ///
-  /// w800 rather than w900 deliberately: at this size on a 360 dp phone, Black
-  /// sets `L`, `y` and `D` so tightly that the counters start to close up.
+  /// Poppins ExtraBold, registered in `pubspec.yaml` at exactly this weight so
+  /// the engine loads the drawn face rather than synthesising one. Geometric
+  /// and even-width, which is what makes seven separately-animating letters
+  /// still read as one word: every letter carries the same visual weight, so
+  /// no single arrival sticks out.
   static const FontWeight wordmarkWeight = FontWeight.w800;
+
+  /// The face the name is set in.
+  ///
+  /// Poppins, and only on this screen: everything else in the app inherits the
+  /// system Roboto from the theme, and the splash is the only place with a
+  /// wordmark to set. One family, one file, one weight — see `pubspec.yaml`.
+  static const String wordmarkFamily = 'Poppins';
 
   /// Space between two letters, since each letter is its own widget.
   ///

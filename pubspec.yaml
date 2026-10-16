@@ -79,6 +79,24 @@ flutter:
     - assets/images/onboarding/
     - assets/images/splash/
 
+  # The splash wordmark's face. Poppins ExtraBold, licensed under the Open Font
+  # License (assets/fonts/OFL.txt), used nowhere else in the app: the onboarding
+  # and the dialogs inherit the system Roboto from the theme, and the splash is
+  # the one place with a wordmark to set. Declared here rather than dropped in
+  # as an `assets` entry because a font has to be registered to be nameable by
+  # a `TextStyle` — and registering exactly the one weight the splash draws
+  # (800) means the engine loads that face rather than synthesising a weight
+  # it was never drawn in.
+  #
+  # `OFL.txt` sits beside the file but is deliberately *not* declared: it is
+  # the licence, not an asset, and declaring the directory would ship it inside
+  # the app for no reason.
+  fonts:
+    - family: Poppins
+      fonts:
+        - asset: assets/fonts/Poppins-ExtraBold.ttf
+          weight: 800
+
 flutter_launcher_icons:
   android: true
   ios: false

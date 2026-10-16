@@ -75,11 +75,19 @@ class _Letter extends StatelessWidget {
           style: const TextStyle(
             color: SplashStyle.wordmark,
             fontSize: SplashStyle.wordmarkSize,
+            fontFamily: SplashStyle.wordmarkFamily,
             fontWeight: SplashStyle.wordmarkWeight,
-            // There is no `letterSpacing` here: a single glyph has no run to
-            // space, which is why the gaps between letters are explicit
-            // `SizedBox`es in [SplashWordmark.build].
-            //
+            // Explicitly none, and load-bearing that it is explicit: a `Text`
+            // inherits whatever it does not set, and the splash overlay sits
+            // outside any `Material`, so what it inherits its decoration from
+            // is `MaterialApp`'s fallback style — red monospace with a yellow
+            // double underline (`debugLabel: 'fallback style; consider putting
+            // your text in a Material'`). That underline shipped on every
+            // device until this line existed. There is no `letterSpacing` here
+            // either: a single glyph has no run to space, which is why the
+            // gaps between letters are explicit `SizedBox`es in
+            // [SplashWordmark.build].
+            decoration: TextDecoration.none,
             // Tighter than the font's own default, so the cap height of the name
             // sits close under the road instead of floating away from it, and so
             // every letter's box is the same height — which is what keeps the
