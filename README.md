@@ -22,7 +22,7 @@ no bottom tabs, no progress bar and no other chrome of its own.
 | Scrolling | Hybrid composition, so the page draws to the window at the display's own refresh rate — see [Scrolling performance](#scrolling-performance) |
 | Page zoom | Off, so a pinch cannot magnify the layout — see [App-like behaviour](#app-like-behaviour) |
 | Text selection | Off on the page body, kept working in form fields — see [App-like behaviour](#app-like-behaviour) |
-| Loading indicator | None. The app draws no progress bar; the page loads against the white surface — see [Chrome](#chrome) |
+| Loading indicator | None while browsing; a skeleton of the homepage covers the first paint — see [First paint](#first-paint) |
 | Launch screen | The road and the name, animated on the brand orange, drawn *over* the site while it loads — see [Splash](#splash) |
 | Back button | Goes back through the WebView history; on the home page it asks before closing — see [The back button](#the-back-button) |
 | Push notifications | OneSignal, carrying the LyaiDeu road logo. Order updates arrive even with the app closed — see [Notifications](#notifications) and [Branding](#branding) |
@@ -84,6 +84,12 @@ lib/
       widgets/
         unavailable_view.dart      offline screen with Retry
         close_confirm_dialog.dart  No / Yes before closing from the home page
+      loading/
+        loading_style.dart         the skeleton's own tokens, off AppTheme
+        widgets/
+          page_skeleton.dart       the homepage in grey boxes
+          skeleton_shimmer.dart    the one shared shimmer, and one block
+          loading_overlay.dart     the fade that removes itself
 android/app/src/main/
   kotlin/com/lyaideu/app/
     MainActivity.kt                hosts the WebView, the file picker, the
@@ -253,6 +259,37 @@ read as an app rather than as the website. Feedback now comes from the page's ow
 loading state, with the "No connection" screen reserved for genuine connectivity
 failures — which is the only case where the user cannot otherwise tell what
 happened.
+
+### First paint
+
+The one exception is the very first paint. The page's own loading state cannot
+show before the page exists, so a cold launch used to sit on a blank white
+screen for the seconds lyaideu.com takes to arrive — after an animated splash,
+a dead white rectangle reads as the app stalling.
+
+`PageSkeleton` covers that gap with grey stand-ins for the homepage's own
+regions, in the homepage's own order: header, hero, chips, two product rails,
+bottom nav. It is drawn on the site's own white, so the page arriving reads as
+the skeleton filling in rather than as a new screen. Nothing on it is text, an
+image or a control — fixed-size boxes only, so there is nothing to localise,
+nothing to tap, and nothing a screen reader announces.
+
+Three rules keep it honest, and they are why it is not the progress bar back
+again:
+
+* **First paint only.** The skeleton dissolves on the first `onPageFinished`
+  and never returns — in-site navigations belong to the page's own loading
+  state, and flashing a skeleton on every tap would be the app getting in the
+  website's way. The one exception is a retry after the offline view, which is
+  still a first paint that has never succeeded.
+* **No layers left behind.** Like the splash, the overlay fades out and takes
+  itself out of the tree (`LoadingOverlay.onFinished`), so nothing keeps
+  compositing over the WebView afterwards.
+* **Cheap while the WebView is busy.** The shimmer is one repeating controller
+  shared by every block, and each block only repaints its own grey — no
+  `ShaderMask`, no saveLayers — during the exact seconds the WebView is
+  chewing through its first page load. Reduced motion parks the shimmer and
+  drops the fade, the same way the splash does.
 
 ## Google sign in
 
@@ -1953,6 +1990,14 @@ itself out of the
 tree rather than lingering as a layer over the WebView; that taps do not fall
 through it; and that reduced motion means the finished lockup at the first frame
 and a 300 ms screen instead of 1500.
+
+`loading_skeleton_test.dart` covers the first-paint skeleton: that it mimics a
+full page rather than a spinner, with dozens of blocks; that it contains no
+text and no images and so says nothing to a screen reader; that the blocks
+breathe over a sweep and rest at the pulse midpoint with reduced motion; that
+the overlay shows the skeleton while loading, dissolves it once the page is
+there and reports back so the layer leaves the tree; and that reduced motion
+means no shimmer and no fade.
 
 `location_permission_test.dart` covers the origin policy, because that is where
 getting it wrong would actually hurt somebody: that the site's own origin is

@@ -11,6 +11,8 @@ import '../notifications/notification_center.dart';
 import 'file_picker.dart';
 import 'google_sign_in.dart';
 import 'link_policy.dart';
+import 'loading/widgets/loading_overlay.dart';
+import 'loading/widgets/page_skeleton.dart';
 import 'location_permission.dart';
 import 'widgets/close_confirm_dialog.dart';
 import 'widgets/unavailable_view.dart';
@@ -294,12 +296,16 @@ class WebViewPage extends StatefulWidget {
   /// product, /profile — is a page they navigated into and back out of
   /// normally.
   static bool isHomePage(Uri url) {
-    if (url.host.toLowerCase() != Uri.parse(AppConfig.homeUrl).host.toLowerCase()) {
+    if (url.host.toLowerCase() !=
+        Uri.parse(AppConfig.homeUrl).host.toLowerCase()) {
       return false;
     }
 
     final path = url.path.toLowerCase();
-    return path.isEmpty || path == '/' || path == '/index' || path == '/index.php';
+    return path.isEmpty ||
+        path == '/' ||
+        path == '/index' ||
+        path == '/index.php';
   }
 
   @override
@@ -315,6 +321,20 @@ class _WebViewPageState extends State<WebViewPage> {
 
   /// Whether a page failed to load and the offline view is covering the site.
   bool _isUnavailable = false;
+
+  /// Whether the first page has finished loading.
+  ///
+  /// Flips once, on the first `onPageFinished`, and starts the skeleton's
+  /// fade-out. Later navigations never touch it: the skeleton is strictly a
+  /// first-paint stand-in, and flashing it on every tap would be the app
+  /// getting in the website's way.
+  bool _contentVisible = false;
+
+  /// Whether the skeleton has finished fading and left the tree.
+  ///
+  /// Set from [LoadingOverlay.onFinished], so no transparent layer is left
+  /// compositing over the WebView for the rest of the session.
+  bool _loadingGone = false;
 
   /// The URL the WebView is currently on, kept so a back press can tell the site
   /// root from any other page without asking the platform over a channel.
@@ -485,9 +505,7 @@ class _WebViewPageState extends State<WebViewPage> {
       unawaited(_controller.loadRequest(url));
     });
     final callback = await GoogleSignIn.attach(_completeGoogleSignIn);
-    await _controller.loadRequest(
-      Uri.parse(callback ?? AppConfig.homeUrl),
-    );
+    await _controller.loadRequest(Uri.parse(callback ?? AppConfig.homeUrl));
   }
 
   Future<void> _applyPlatformFeatures() async {
@@ -562,7 +580,16 @@ class _WebViewPageState extends State<WebViewPage> {
   /// `onPageFinished` is the earliest point at which there is a document to
   /// touch, and both scripts are idempotent, so re-running them for every
   /// navigation — including the ones the site makes to itself — costs nothing.
+  ///
+  /// The first finish also dissolves the loading skeleton: only the first one
+  /// touches [_contentVisible], so a sub-frame finishing early merely starts
+  /// the fade a moment sooner, and no later navigation can bring the skeleton
+  /// back.
   Future<void> _handlePageFinished(String url) async {
+    if (mounted && !_contentVisible) {
+      setState(() => _contentVisible = true);
+    }
+
     // Polling starts here rather than in `initState` because the feed is read
     // with the WebView's cookie jar, and that jar holds no session until the
     // site has been visited at least once. Starting earlier would mean every
@@ -662,6 +689,12 @@ class _WebViewPageState extends State<WebViewPage> {
     );
   }
 
+  /// Takes the skeleton out of the tree once it has faded.
+  void _removeLoading() {
+    if (!mounted || _loadingGone) return;
+    setState(() => _loadingGone = true);
+  }
+
   void _retry() {
     unawaited(_controller.reload());
   }
@@ -684,7 +717,9 @@ class _WebViewPageState extends State<WebViewPage> {
   Future<void> _handleBackPressed() async {
     final action = WebViewPage.backAction(
       canGoBack: await _controller.canGoBack(),
-      onHomePage: WebViewPage.isHomePage(_currentUrl ?? Uri.parse(AppConfig.homeUrl)),
+      onHomePage: WebViewPage.isHomePage(
+        _currentUrl ?? Uri.parse(AppConfig.homeUrl),
+      ),
       confirmClose: WebViewPage.confirmCloseOnHomePage,
     );
 
@@ -724,6 +759,12 @@ class _WebViewPageState extends State<WebViewPage> {
         // The Stack is only here so the offline view can cover the page; the page
         // itself is the sole child that is not positioned.
         //
+        // The loading skeleton joins it, over the page and under the offline
+        // view: first paint belongs to the skeleton, genuine failures belong
+        // to the offline view, and only one of them is ever in the tree. The
+        // skeleton leaves the tree entirely once it has faded (see
+        // [_removeLoading]), so it never costs a compositing layer afterwards.
+        //
         // clipBehavior is Clip.none on purpose. Stack defaults to Clip.hardEdge,
         // and RenderStack turns that into a real clip (a saveLayer) only once a
         // positioned child overflows. A saveLayer cannot hold an overlay plane,
@@ -737,6 +778,20 @@ class _WebViewPageState extends State<WebViewPage> {
           clipBehavior: Clip.none,
           children: [
             Padding(padding: pageInsets, child: _page),
+            if (!_loadingGone && !_isUnavailable)
+              Positioned.fill(
+                child: Padding(
+                  // The same insets as the page, so the skeleton stands exactly
+                  // where the site will be: the handover reads as the skeleton
+                  // filling in rather than as a new screen arriving.
+                  padding: pageInsets,
+                  child: LoadingOverlay(
+                    visible: !_contentVisible,
+                    onFinished: _removeLoading,
+                    child: const PageSkeleton(),
+                  ),
+                ),
+              ),
             if (_isUnavailable)
               Positioned.fill(child: UnavailableView(onRetry: _retry)),
           ],
