@@ -31,7 +31,9 @@ void main() {
 
     test('for subdomains and whatever casing the redirect used', () {
       expect(
-        GoogleSignIn.isSignIn(Uri.parse('https://ACCOUNTS.GOOGLE.COM/o/oauth2/v2/auth')),
+        GoogleSignIn.isSignIn(
+          Uri.parse('https://ACCOUNTS.GOOGLE.COM/o/oauth2/v2/auth'),
+        ),
         isTrue,
       );
       expect(
@@ -104,6 +106,91 @@ void main() {
     });
   });
 
+  group('GoogleSignIn.callbackFrom accepts both browser carriers', () {
+    test('the callback itself, unchanged', () {
+      const url = 'https://lyaideu.com/google_callback.php?code=x&state=y.app';
+      expect(GoogleSignIn.callbackFrom(url), url);
+    });
+
+    test('the app_handoff.php deep link, unwrapped once', () {
+      // This is the exact shape app_handoff.php builds: rawurlencode() of the
+      // untouched callback URL in the `url` query parameter.
+      const callback =
+          'https://lyaideu.com/google_callback.php?code=4%2F0Aean&state=abc.app';
+      final handoff =
+          'com.lyaideu.app://oauth?url=${Uri.encodeComponent(callback)}';
+
+      expect(GoogleSignIn.callbackFrom(handoff), callback);
+    });
+
+    test('but not a handoff that carries anything else', () {
+      // The custom scheme is only a carrier. Its payload has to pass the same
+      // exact https + host + path check as a direct App Link, or any app that
+      // can send an Intent could make the WebView load an arbitrary page.
+      for (final url in <String>[
+        'com.lyaideu.app://oauth?url=${Uri.encodeComponent('https://evil.example/google_callback.php?code=x')}',
+        'com.lyaideu.app://oauth?url=${Uri.encodeComponent('http://lyaideu.com/google_callback.php?code=x')}',
+        'com.lyaideu.app://oauth?url=${Uri.encodeComponent('https://lyaideu.com/other.php?code=x')}',
+        'com.lyaideu.app://oauth?url=not%20a%20url',
+        'com.lyaideu.app://oauth',
+        'com.lyaideu.app://other?url=${Uri.encodeComponent('https://lyaideu.com/google_callback.php?code=x')}',
+        'another.app://oauth?url=${Uri.encodeComponent('https://lyaideu.com/google_callback.php?code=x')}',
+        '',
+      ]) {
+        expect(GoogleSignIn.callbackFrom(url), isNull, reason: url);
+      }
+    });
+  });
+
+  group('GoogleSignIn marks the app half of the OAuth flow', () {
+    test('for the site Google entry point, with or without a query', () {
+      for (final url in <String>[
+        'https://lyaideu.com/google_login',
+        'https://LYAIDEU.COM/google_login',
+        'https://lyaideu.com/google_login?intent=link',
+        'https://lyaideu.com/google_login?app=1',
+      ]) {
+        expect(GoogleSignIn.isGoogleLogin(Uri.parse(url)), isTrue, reason: url);
+      }
+    });
+
+    test('but not for anything that only looks like it', () {
+      for (final url in <String>[
+        'http://lyaideu.com/google_login',
+        'https://lyaideu.com.example.org/google_login',
+        'https://lyaideu.com/login',
+        'https://lyaideu.com/google_callback.php',
+        'https://accounts.google.com/google_login',
+      ]) {
+        expect(
+          GoogleSignIn.isGoogleLogin(Uri.parse(url)),
+          isFalse,
+          reason: url,
+        );
+      }
+    });
+
+    test('and appLoginUrl adds the marker without losing the site query', () {
+      expect(
+        GoogleSignIn.appLoginUrl(
+          Uri.parse('https://lyaideu.com/google_login?intent=link'),
+        ).toString(),
+        'https://lyaideu.com/google_login?intent=link&app=1',
+      );
+      expect(
+        GoogleSignIn.appLoginUrl(Uri.parse('https://lyaideu.com/google_login'))
+            .toString(),
+        'https://lyaideu.com/google_login?app=1',
+      );
+      expect(
+        GoogleSignIn.appLoginUrl(
+          Uri.parse('https://lyaideu.com/google_login?app=1'),
+        ).toString(),
+        'https://lyaideu.com/google_login?app=1',
+      );
+    });
+  });
+
   group('GoogleSignIn.attach', () {
     final channel = const MethodChannel('com.lyaideu.app/google_sign_in');
 
@@ -154,6 +241,44 @@ void main() {
       );
 
       expect(seen, ['https://lyaideu.com/google_callback.php?code=warm']);
+    });
+
+    test('unwraps the app_handoff.php deep link before loading it', () async {
+      // Chrome often keeps the OAuth redirect in the browser, so the callback
+      // arrives as the custom-scheme carrier instead of an App Link.
+      runOnAndroid();
+      const callback =
+          'https://lyaideu.com/google_callback.php?code=handoff&state=abc.app';
+      final handoff =
+          'com.lyaideu.app://oauth?url=${Uri.encodeComponent(callback)}';
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => call.method == 'takePendingCallback' ? handoff : null,
+      );
+
+      expect(await GoogleSignIn.attach((_) async {}), callback);
+    });
+
+    test('and drops a handoff that does not carry the real callback', () async {
+      // The custom scheme is exported to every app on the device. A payload
+      // that is not LyaiDeu's exact callback must never reach the WebView.
+      runOnAndroid();
+      messenger.setMockMethodCallHandler(channel, (call) async => null);
+
+      final seen = <String>[];
+      await GoogleSignIn.attach((url) async => seen.add(url));
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          const MethodCall(
+            'onGoogleCallback',
+            'com.lyaideu.app://oauth?url=https%3A%2F%2Fevil.example%2Fgoogle_callback.php%3Fcode%3Dx',
+          ),
+        ),
+        (_) {},
+      );
+
+      expect(seen, isEmpty);
     });
 
     test('does nothing on a platform with no App Links', () async {

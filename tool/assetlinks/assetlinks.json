@@ -5,7 +5,8 @@
       "namespace": "android_app",
       "package_name": "com.lyaideu.app",
       "sha256_cert_fingerprints": [
-        "3B:EB:D4:C5:CF:38:BA:E2:D3:D6:DE:0A:D9:AA:D5:AC:91:0C:EF:24:0B:B6:4A:C8:E5:64:BD:D0:D6:32:DE:A4"
+        "3B:EB:D4:C5:CF:38:BA:E2:D3:D6:DE:0A:D9:AA:D5:AC:91:0C:EF:24:0B:B6:4A:C8:E5:64:BD:D0:D6:32:DE:A4",
+        "72:F9:68:4D:0D:A4:AE:89:F3:0E:A8:08:D9:FA:EC:DE:5C:30:1F:F0:27:30:C4:6B:63:73:5F:BC:C4:9D:DB:70"
       ]
     }
   }

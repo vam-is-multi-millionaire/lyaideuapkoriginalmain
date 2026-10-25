@@ -336,6 +336,18 @@ class _WebViewPageState extends State<WebViewPage> {
   /// compositing over the WebView for the rest of the session.
   bool _loadingGone = false;
 
+  /// The last Google callback replayed into the WebView.
+  ///
+  /// A Google authorization code is single use, so replaying one that has
+  /// already been redeemed makes the server see a spent `state` and bounce to
+  /// the website's hand-off page — which, now that the hand-off is automatic,
+  /// would launch the app again with the same callback. Remembering the last
+  /// one breaks that loop at the one place that decides to load it.
+  ///
+  /// Two genuine sign-ins can never collide here: every flow starts with a new
+  /// random `state`, so an identical URL only ever means a duplicate delivery.
+  String? _lastGoogleCallback;
+
   /// The URL the WebView is currently on, kept so a back press can tell the site
   /// root from any other page without asking the platform over a channel.
   ///
@@ -505,6 +517,9 @@ class _WebViewPageState extends State<WebViewPage> {
       unawaited(_controller.loadRequest(url));
     });
     final callback = await GoogleSignIn.attach(_completeGoogleSignIn);
+    // Remembered for the same reason as in [_completeGoogleSignIn]: a second
+    // delivery of this exact callback must not redeem the code twice.
+    _lastGoogleCallback = callback;
     await _controller.loadRequest(Uri.parse(callback ?? AppConfig.homeUrl));
   }
 
@@ -642,6 +657,19 @@ class _WebViewPageState extends State<WebViewPage> {
     final url = Uri.tryParse(request.url);
     if (url == null) return NavigationDecision.navigate;
 
+    // The site's Google entry point must run in the WebView: its response is
+    // what creates the PHPSESSID that owns the OAuth state. Ask for the
+    // app-marked variant, which makes the state recognisable to the callback
+    // even though Google's redirect is handled by Chrome's cookie jar. The
+    // marker is added here rather than by the website so an ordinary browser
+    // sign-in keeps the web flow untouched.
+    if (GoogleSignIn.isAndroid &&
+        GoogleSignIn.isGoogleLogin(url) &&
+        !url.queryParameters.containsKey('app')) {
+      await _controller.loadRequest(GoogleSignIn.appLoginUrl(url));
+      return NavigationDecision.prevent;
+    }
+
     // Google's account chooser is the one page the WebView cannot render
     // usefully: it lists the accounts from Chrome's cookies, which the WebView
     // does not have, so it shows an empty list and pushes the user into typing a
@@ -665,7 +693,8 @@ class _WebViewPageState extends State<WebViewPage> {
     return NavigationDecision.prevent;
   }
 
-  /// Finishes a Google sign-in that Chrome sent back through the App Link.
+  /// Finishes a Google sign-in that Chrome sent back through the App Link or
+  /// the `app_handoff.php` deep link.
   ///
   /// The URL is Google's redirect to LyaiDeu's own callback path, carrying the
   /// authorization code and the `state` that the WebView's own cookie jar holds
@@ -673,10 +702,18 @@ class _WebViewPageState extends State<WebViewPage> {
   /// is what puts the session in the WebView, which is the only place the rest
   /// of the app can see it.
   ///
-  /// See [GoogleSignIn.isCallback] for why the URL is checked again here: it
-  /// arrived from an `Intent` any installed app can send.
+  /// [GoogleSignIn.attach] has already unwrapped and validated the carrier, but
+  /// the URL is checked again here: it still arrived from an `Intent` any
+  /// installed app can send, and this is the only place that decides to load it.
+  ///
+  /// A callback that was already replayed is dropped rather than loaded again:
+  /// its authorization code has been redeemed, so the server would reject the
+  /// spent `state` and send the page back to the hand-off — which would launch
+  /// the app once more. See [_lastGoogleCallback].
   Future<void> _completeGoogleSignIn(String url) async {
     if (!mounted || !GoogleSignIn.isCallback(url)) return;
+    if (url == _lastGoogleCallback) return;
+    _lastGoogleCallback = url;
     await _controller.loadRequest(Uri.parse(url));
   }
 

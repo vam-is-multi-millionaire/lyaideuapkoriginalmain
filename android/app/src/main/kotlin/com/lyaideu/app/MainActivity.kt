@@ -29,7 +29,8 @@ import io.flutter.plugin.common.MethodChannel
  *   through one channel so that both go through exactly the same policy. See
  *   `lib/src/permissions/app_permissions.dart`.
  *
- * And it receives the Google sign-in callback as an App Link, which is the only
+ * And it receives the Google sign-in callback, either as a verified App Link or
+ * as the `com.lyaideu.app://oauth` hand-off from the website. Both are the only
  * way the account chooser can be run by real Chrome — the browser that actually
  * knows which Google accounts are on the phone — and still log the user in
  * inside the WebView. See `lib/src/web/google_sign_in.dart` for the whole round
@@ -59,8 +60,8 @@ class MainActivity : FlutterActivity() {
     /**
      * A Google callback that arrived before Dart asked for it.
      *
-     * An App Link can cold-start the app, so the intent can be there before the
-     * Flutter engine exists and there is nobody to hand the URL to yet. Holding
+     * A callback link can cold-start the app, so the intent can be there before
+     * the Flutter engine exists and there is nobody to hand the URL to yet. Holding
      * it here is also what makes the handoff race-free: Dart installs its
      * handler and then drains this, so a callback is either drained here or
      * pushed, never lost in between.
@@ -111,11 +112,13 @@ class MainActivity : FlutterActivity() {
     }
 
     /**
-     * Receives the Google callback from the App Link.
+     * Receives the Google callback from an App Link or the website's hand-off.
      *
-     * `launchMode="singleTop"` keeps this the existing activity rather than a
+     * `launchMode="singleTask"` keeps this the existing activity rather than a
      * second copy of it, which is what preserves the WebView, the engine and the
-     * page the user was on.
+     * page the user was on. The callback arrives while Chrome's Custom Tab is
+     * still on top, so this activity is not the top one of its task; singleTask
+     * brings the task forward, drops the Custom Tab and delivers the URL here.
      */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -129,8 +132,10 @@ class MainActivity : FlutterActivity() {
      * The URL is deliberately not validated here. It arrives in an `Intent` that
      * any installed app is free to send, and the only thing the app does with it
      * is load it in the WebView, so the check belongs on the Dart side that
-     * makes that decision — one rule, one place, and `GoogleSignIn.isCallback`
-     * is unit tested.
+     * makes that decision — one rule, one place, and
+     * `GoogleSignIn.callbackFrom` is unit tested. That matters more for the
+     * `com.lyaideu.app://oauth` carrier, which is a custom scheme and cannot be
+     * verified the way the https App Link is.
      *
      * Both the store and the push happen on purpose, and they cannot deliver the
      * same callback twice:

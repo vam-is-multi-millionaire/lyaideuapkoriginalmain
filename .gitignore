@@ -36,6 +36,11 @@ migrate_working_dir/
 # Symbolication related
 app.*.symbols
 
+# Store artifacts copied out of build/ for delivery. They are 50 MB binaries
+# and never belong in history; rebuild with `flutter build appbundle --release`.
+/*.aab
+/*.apk
+
 # Obfuscation related
 app.*.map.json
 

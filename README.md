@@ -17,7 +17,7 @@ no bottom tabs, no progress bar and no other chrome of its own.
 | On-screen keyboard | Overlays the app without resizing it, so the page never shifts — see [The keyboard](#the-keyboard) |
 | JavaScript, cookies, storage | `JavaScriptMode.unrestricted`; DOM storage and multi-window support are enabled by the plugin; third party cookies are enabled for the payment and map iframes the site embeds |
 | In-site navigation | Handled entirely inside the WebView |
-| Sign in with Google | The account chooser runs in a Chrome Custom Tab and the result comes back into the WebView through an App Link — see [Google sign in](#google-sign-in) |
+| Sign in with Google | The account chooser runs in a Chrome Custom Tab and the result comes back into the WebView through an App Link or the website's one-tap hand-off - see [Google sign in](#google-sign-in) |
 | Page scrollbars | The WebView's own scrollbars are switched off, so the page owns the full screen — see [Chrome](#chrome) |
 | Scrolling | Hybrid composition, so the page draws to the window at the display's own refresh rate — see [Scrolling performance](#scrolling-performance) |
 | Page zoom | Off, so a pinch cannot magnify the layout — see [App-like behaviour](#app-like-behaviour) |
@@ -164,6 +164,43 @@ makes debug and release installs replace each other freely, in both
 directions, and it keeps the SHA-1 Google sign-in sees identical under
 `flutter run` and in release. Without `key.properties` both build types fall
 back to the debug keys and nothing changes.
+
+### This project's upload key
+
+The upload keystore for this checkout is kept outside the repository, at
+`C:\Users\boomv\LyaiDeu-signing\upload-keystore.jks`. `android/key.properties`
+points at it and holds its passwords; both are ignored by Git. Back the
+keystore and that file up together, in two places, before the first upload:
+losing the upload key means asking Google Play to reset it, and the Play
+App Signing key that Google then holds cannot be recovered by anyone.
+
+Google re-signs the bundle with its own app-signing certificate, so the
+installed Play build's SHA-256 is not the upload key's. After the first upload,
+copy the "App signing key certificate" SHA-256 from *Release → Setup → App
+signing* into `tool/assetlinks/assetlinks.json` as well, or the Google sign-in
+App Link falls back to Chrome on Play-installed builds.
+
+## Play Store assets
+
+Everything the store listing needs lives in `tool/play/`:
+
+| File | Purpose |
+| --- | --- |
+| `play-store-icon-512.png` | 512×512 app icon |
+| `play-store-feature-1024x500.png` | 1024×500 feature graphic |
+| `generate_feature_graphic.py` | Regenerates the feature graphic from the icon and brand colours |
+| `screenshots/01-home.png` … `06-onboarding.png` | Six 1080×1920 (9:16) phone screenshots, captured from the signed release build with no personal data |
+| `store-listing.md` | Title, short and full description, review instructions, content-rating and data-safety answers |
+
+The screenshots were taken with the display temporarily set to 1080×1920
+(`adb shell wm size 1080x1920`, then `wm size reset`) because Play rejects
+anything outside a 2:1 ratio and the device's native 1080×2412 is 2.23:1.
+
+Regenerate the feature graphic with:
+
+```bash
+python tool/play/generate_feature_graphic.py
+```
 
 ## Safe areas
 
@@ -335,33 +372,41 @@ The flow is therefore split in half, and each half happens where it belongs:
 
 | | Where | Why |
 | --- | --- | --- |
-| `GET /google_login` | **WebView** | its response is what creates the `PHPSESSID` holding the OAuth `state`, which the callback has to match |
+| `GET /google_login?app=1` | **WebView** | its response creates the `PHPSESSID` holding the OAuth `state`; the app marker makes that state end in `.app` |
 | `accounts.google.com` chooser | **Chrome Custom Tab** | the only place the phone's Google accounts are listed; one tap signs in |
-| `GET /google_callback.php` | **App Link → app** | a verified App Link hands it to the app as an `Intent` instead of to Chrome |
+| `GET /google_callback.php` | **Chrome** | Chrome has no matching `PHPSESSID`, but the `.app` state tells the site this is the app's flow |
+| `app_handoff.php` → `com.lyaideu.app://oauth` | **Chrome → app** | the page opens the app by itself, carrying the untouched callback URL |
 | the same URL, replayed | **WebView** | it holds the matching `PHPSESSID`, so the server validates the state, exchanges the code and logs the session in — where the rest of the app can see it |
 
-So the user taps an account that is already on the phone once, and lands back in
-the app already signed in.
+A verified App Link can skip the hand-off page and deliver
+`google_callback.php` straight to the app. That is the zero-tap path, but it is
+not required: Chrome is allowed to keep a server-side OAuth redirect (a 302) in
+the browser, and the hand-off page covers exactly that case. Either way the user
+taps an account that is already on the phone once and lands back in the app
+signed in.
 
 ### What changed
 
 | File | Change |
 | --- | --- |
-| `lib/src/web/google_sign_in.dart` | New. Owns the Google hosts, the callback check, the hand-off to Chrome and the callback channel |
-| `lib/src/web/web_view_page.dart` | A main-frame navigation to `accounts.google.com` is opened in a Custom Tab instead of being rendered; a callback is loaded into the WebView |
-| `MainActivity.kt` | Receives the callback `Intent` — including on a cold start — and forwards it over a `MethodChannel` |
-| `AndroidManifest.xml` | A verified App Link for `https://lyaideu.com/google_callback.php`, and the task affinity left at its default so the callback reuses the running activity |
-| `tool/assetlinks/assetlinks.json` | The file the website has to publish for that App Link to be trusted |
+| `lib/src/web/google_sign_in.dart` | Owns the Google hosts, the callback check, the app marker, the browser hand-off and the callback channel |
+| `lib/src/web/web_view_page.dart` | Marks `/google_login` as an app flow, opens `accounts.google.com` in a Custom Tab, and replays the callback in the WebView |
+| `MainActivity.kt` | Receives either callback carrier — including on a cold start — and forwards it over a `MethodChannel` |
+| `AndroidManifest.xml` | A verified App Link for the https callback, a `com.lyaideu.app://oauth` filter for the browser hand-off, and `singleTask` so the existing WebView is the one that finishes the sign-in |
+| `tool/assetlinks/assetlinks.json` | The file the website publishes for that App Link to be trusted |
+| website: `google_login.php`, `google_callback.php`, `app_handoff.php` | Mark app flows, forward the untouched callback when Chrome has no state, and return it to the app |
 
 The navigation delegate keeps the order it had. `/google_login` is the site's own
-page and still stays in the WebView; only the redirect *out* to Google is taken
+page and still stays in the WebView; the app asks for `?app=1` so the website can
+tell an app flow from a web login. Only the redirect *out* to Google is taken
 away, because that is the page the WebView cannot render. If the hand-off fails
 because the device has no browser at all, the navigation is allowed through
 rather than stranding the user on a dead button.
 
 ### What the website has to publish
 
-One static file, at **`https://lyaideu.com/.well-known/assetlinks.json`**,
+The three PHP files above, plus one static file at
+**`https://lyaideu.com/.well-known/assetlinks.json`**,
 `Content-Type: application/json`, no redirect:
 
 ```json
@@ -371,7 +416,10 @@ One static file, at **`https://lyaideu.com/.well-known/assetlinks.json`**,
     "target": {
       "namespace": "android_app",
       "package_name": "com.lyaideu.app",
-      "sha256_cert_fingerprints": ["3B:EB:D4:C5:…:DE:A4"]
+      "sha256_cert_fingerprints": [
+        "3B:EB:D4:C5:…:DE:A4",
+        "72:F9:68:4D:…:DB:70"
+      ]
     }
   }
 ]
@@ -379,14 +427,14 @@ One static file, at **`https://lyaideu.com/.well-known/assetlinks.json`**,
 
 A ready-made copy is in `tool/assetlinks/`, and `tool/assetlinks/README.md` has
 the exact commands for reading the fingerprints out of the debug and upload
-keystores. **The fingerprint in the committed file is the debug one**, so
-`flutter run` works immediately; the Play App Signing fingerprint has to be added
-to the same array before shipping, because Google re-signs the bundle with its
-own key.
+keystores. The committed file lists the debug and upload certificates. The Play
+App Signing fingerprint has to be added to the same array after the first upload,
+because Google re-signs the bundle with its own key.
 
-Until that file is live, Google still signs the user in — but in Chrome, so the
-app stays logged out. That is the only remaining dependency, and it is the whole
-of what "no PHP changes" means here.
+The App Link is the zero-tap path. If it is not verified — for example on a fresh
+Play install before the Play fingerprint is added — the browser keeps the
+callback and `app_handoff.php` returns the user to the app with one tap. The app
+never depends on the App Link to finish the sign-in.
 
 ### The trade-offs, stated plainly
 
@@ -395,15 +443,25 @@ of what "no PHP changes" means here.
   deliberately left visible: it is the one screen in the app that is not
   LyaiDeu's own design, and seeing that the user really is on `accounts.google.com`
   is worth the one line of chrome.
+* **The hand-off page opens the app automatically, with a button behind it.**
+  The page navigates to `com.lyaideu.app://oauth?url=…` as soon as it loads, so
+  choosing an account returns the user to the app with no extra tap. The button
+  is always rendered underneath as the fallback: a browser that requires a user
+  gesture for that navigation, or one with JavaScript disabled, still completes
+  the sign-in. Verified on Chrome 155 / Android 15, where the automatic launch
+  happens without a prompt.
 * **Cancelling the Custom Tab** returns to the login page, signed out and
   unchanged. Nothing is half-written, because the WebView never left `/login`.
+  Cancelling *inside* Google comes back through the hand-off and shows the
+  site's normal "cancelled" message.
 * **The App Link is scoped to one path.** An unqualified host-only filter would
   pull every lyaideu.com link away from the browser, and an unverified one would
   raise a chooser dialog on each one.
 * **The callback URL is validated before it is loaded.** It arrives in an `Intent`
-  any installed app is free to send, and the only thing done with one that passes
-  is load it inside the app's WebView, so `GoogleSignIn.isCallback` matches
-  `https` + the app's own host + that one path and nothing else.
+  any installed app is free to send, and the custom scheme is exported to every
+  app on the device. `GoogleSignIn.callbackFrom` accepts only the exact https
+  callback on the app's own host and path, whether it arrives directly or inside
+  `com.lyaideu.app://oauth?url=…`.
 
 ## Location
 
@@ -1911,8 +1969,11 @@ message that already names an icon will keep using it.
   hand — which is the site's own fallback, not an app failure.
 * `android/gradle.properties` disables Kotlin incremental compilation, which
   otherwise fails on Windows with *"Storage for … is already registered"*.
-* **Google sign-in needs `/.well-known/assetlinks.json` on the website** until
-  it is published, the login completes in Chrome instead of in the app — see
+* **Google sign-in needs the website's hand-off files deployed**
+  (`google_login.php`, `google_callback.php`, `app_handoff.php`) and
+  `/.well-known/assetlinks.json` published. Without the App Link file the
+  browser hand-off still returns the user to the app, one tap later; without the
+  PHP files the old "session expired" behaviour returns. See
   [Google sign in](#google-sign-in).
 * **The keyboard covers the bottom of the page.** That is deliberate — see
   [The keyboard](#the-keyboard) — but it means a field low on a long form may

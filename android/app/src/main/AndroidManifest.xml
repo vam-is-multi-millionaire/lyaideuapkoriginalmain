@@ -38,10 +38,17 @@
         android:icon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:usesCleartextTraffic="false">
+        <!-- singleTask, not singleTop: the Google callback is delivered while
+             Chrome's Custom Tab is still the top activity in this task. singleTop
+             would create a second MainActivity on top of the old WebView, leaving
+             a logged-out page underneath the logged-in one. singleTask brings the
+             existing task forward, drops the Custom Tab and delivers the URL to
+             onNewIntent, so the WebView that owns the OAuth state is the one that
+             finishes the sign-in. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleTask"
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true"
@@ -87,14 +94,38 @@
                  The filter is scoped to that single path on purpose. An unqualified
                  host-only filter would pull every lyaideu.com link away from the
                  browser, and an unverified one would raise a disambiguation dialog
-                 on each one. The task affinity is also left at its default, so the
-                 callback reuses this task and singleTop delivers it to the activity
-                 already running, with its WebView and page intact. -->
+                 on each one. The task affinity is left at its default so the
+                 callback reuses this task, and singleTask delivers it to the
+                 activity already running, with its WebView and page intact.
+
+                 This is the preferred, zero-tap path. It is not the only one:
+                 Chrome may keep a server-side OAuth redirect in the browser even
+                 when the link is verified, which is what the custom-scheme filter
+                 below is for. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https" android:host="lyaideu.com" android:pathPrefix="/google_callback.php"/>
+            </intent-filter>
+
+            <!-- Browser to app hand-off. Chrome does not hand a server-side
+                 OAuth redirect (a 302 from accounts.google.com) to an app
+                 without a user gesture, even when the https App Link above is
+                 verified. When that happens lyaideu.com's app_handoff.php shows
+                 one button that opens this scheme, carrying the untouched
+                 callback URL. The app replays that URL in the WebView, where the
+                 OAuth state and PHPSESSID live.
+
+                 This is a custom scheme, so it is deliberately not autoVerify:
+                 Android cannot verify ownership of one. The app does not trust
+                 the scheme itself; GoogleSignIn.callbackFrom() accepts only the
+                 exact https callback the scheme carries. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="com.lyaideu.app" android:host="oauth"/>
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
